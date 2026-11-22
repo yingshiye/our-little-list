@@ -11,3 +11,4 @@ export type Option = Created & { id: string; item_id: string; variant: string | 
 export type Photo = Created & { id: string; item_id: string; option_id: string | null; owner_id: string; path_full: string; path_thumb: string; width: number; height: number };
 export type Comment = Created & { id: string; item_id: string; author_id: string; body: string };
 export type Reaction = Member & { item_id: string; emoji: 'heart' | 'love' | 'meh' | 'no' };
+export type PhotoPaths = Pick<Photo, 'path_full' | 'path_thumb'>;

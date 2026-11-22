@@ -1,10 +1,17 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Budget, Currency, Item, List, Option } from '../lib/types';
+import { uploadPhoto } from '../lib/photos';
 import { createList, deleteList, emptyOption, errorMessage, quickAdd, saveBudget, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
 import { detectStore, extractShare } from '../lib/stores';
 export function useWrite() {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
-  async function run(action: () => Promise<void>) { setBusy(true); setError(''); try { await action(); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); } }
+  const writing = useRef(false);
+  async function run(action: () => Promise<void>) {
+    if (writing.current) return;
+    writing.current = true;
+    setBusy(true); setError('');
+    try { await action(); } catch (e) { setError(errorMessage(e)); } finally { writing.current = false; setBusy(false); }
+  }
   return { busy, error, run };
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="field"><span>{label}</span>{children}</label>; }
@@ -13,9 +20,9 @@ export function CurrencySelect({ name, value }: { name: string; value?: Currency
 const num = (f: FormData, key: string) => Number(f.get(key));
 const nullableNum = (f: FormData, key: string) => f.get(key) === '' || f.get(key) === null ? null : num(f, key);
 const str = (f: FormData, key: string) => String(f.get(key) ?? '').trim();
-export function ConfirmDelete({ label, busy, onDelete }: { label: string; busy: boolean; onDelete: () => void }) {
+export function ConfirmDelete({ label, buttonLabel, busy, onDelete }: { label: string; buttonLabel?: string; busy: boolean; onDelete: () => void }) {
   const [confirm, setConfirm] = useState(false);
-  return confirm ? <div className="confirmation" role="group" aria-label={`Confirm ${label}`}><p>Delete {label}? This cannot be undone.</p><button type="button" disabled={busy} onClick={onDelete}>Confirm delete</button> <button type="button" disabled={busy} onClick={() => setConfirm(false)}>Keep it</button></div> : <button type="button" disabled={busy} onClick={() => setConfirm(true)}>Delete {label}</button>;
+  return confirm ? <div className="confirmation" role="group" aria-label={`Confirm ${label}`}><p>Delete {label}? This cannot be undone.</p><button type="button" disabled={busy} onClick={onDelete}>Confirm delete</button> <button type="button" disabled={busy} onClick={() => setConfirm(false)}>Keep it</button></div> : <button type="button" aria-label={`Delete ${label}`} disabled={busy} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
 }
 export function ActivityForm({ list, budget, userId, showForwarding = false, onSaved, onDeleted }: { list?: List; budget?: Budget; userId: string; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
   const w = useWrite();
@@ -45,14 +52,26 @@ export function ActivityForm({ list, budget, userId, showForwarding = false, onS
 }
 export function QuickAdd({ listId, userId, refresh }: { listId: string; userId: string; refresh: () => Promise<void> }) {
   const [name, setName] = useState(''), [url, setUrl] = useState(''), [price, setPrice] = useState(''), [currency, setCurrency] = useState<Currency>('USD'); const w = useWrite();
+  const photoInput = useRef<HTMLInputElement>(null);
+  const [photoWarning, setPhotoWarning] = useState('');
   function link(text: string) { const share = extractShare(text); setUrl(share.url || text); if (share.url) { setCurrency(detectStore(share.url).currency); if (!name.trim() && share.name) setName(share.name); } }
   function submit(e: FormEvent) { e.preventDefault(); void w.run(async () => {
+    setPhotoWarning('');
     if (!name.trim()) throw new Error('Please enter an item name.');
     if (url && !extractShare(url).url) throw new Error('Please enter an http(s) product link.');
-    await quickAdd(listId, userId, name, url || price !== '' ? { ...emptyOption(), ...detectStore(url), url: url || null, price: price === '' ? 0 : Number(price), currency } : undefined);
+    const file = photoInput.current?.files?.[0];
+    const item = await quickAdd(listId, userId, name, url || price !== '' ? { ...emptyOption(), ...detectStore(url), url: url || null, price: price === '' ? 0 : Number(price), currency } : undefined);
+    if (file) {
+      try {
+        await uploadPhoto({ ownerId: userId, itemId: item.id, file });
+      } catch (error) {
+        setPhotoWarning(`Saved, but the photo didn't upload. Add it from the details page. ${errorMessage(error)}`);
+      }
+    }
+    if (photoInput.current) photoInput.current.value = '';
     setName(''); setUrl(''); setPrice(''); setCurrency('USD'); await refresh();
   }); }
-  return <section className="quick-add"><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Product link or share text (optional)"><input value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><button disabled={w.busy}>{w.busy ? 'Adding…' : 'Add item'}</button>{w.error && <p role="alert">{w.error}</p>}</form></section>;
+  return <section className="quick-add"><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Product link or share text (optional)"><input value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><button disabled={w.busy}>{w.busy ? 'Adding…' : 'Add item'}</button>{photoWarning && <p role="alert">{photoWarning}</p>}{w.error && <p role="alert">{w.error}</p>}</form></section>;
 }
 export function ItemForm({ item, refresh }: { item: Item; refresh: () => Promise<void> }) {
   const w = useWrite(); const [status, setStatus] = useState(item.status);
