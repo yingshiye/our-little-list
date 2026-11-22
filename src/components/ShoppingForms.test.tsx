@@ -1,6 +1,7 @@
 import { Children, isValidElement, type FormEvent, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { List } from '../lib/types';
 
 const mock = vi.hoisted(() => ({
   state: [] as unknown[],
@@ -10,6 +11,9 @@ const mock = vi.hoisted(() => ({
   upload: vi.fn(),
   insert: vi.fn(),
   remove: vi.fn(),
+  saveList: vi.fn(),
+  saveBudget: vi.fn(),
+  effect: undefined as (() => void | (() => void)) | undefined,
 }));
 
 // Exercise the form's actual submit handler using React elements in the Node test environment.
@@ -24,11 +28,19 @@ vi.mock('react', async importOriginal => ({
     const slot = mock.refIndex++;
     return mock.refs[slot] ??= { current: initial };
   },
+  useEffect(effect: () => void | (() => void)) {
+    mock.effect = effect;
+  },
 }));
 vi.mock('../lib/photos', () => ({ uploadPhoto: mock.upload }));
 vi.mock('../lib/account', () => ({ client: () => ({ from: () => ({ insert: mock.insert, delete: mock.remove }) }) }));
+vi.mock('../lib/shopping', async importOriginal => ({
+  ...await importOriginal<typeof import('../lib/shopping')>(),
+  saveList: mock.saveList,
+  saveBudget: mock.saveBudget,
+}));
 
-import { QuickAdd } from './ShoppingForms';
+import { ActivityForm, QuickAdd } from './ShoppingForms';
 
 function find<P>(tree: ReactNode, type: string, matches: (props: P) => boolean = () => true): P | undefined {
   for (const child of Children.toArray(tree)) {
@@ -41,8 +53,13 @@ function find<P>(tree: ReactNode, type: string, matches: (props: P) => boolean =
 
 beforeEach(() => {
   mock.state.length = mock.refs.length = 0;
+  mock.effect = undefined;
   vi.resetAllMocks();
   mock.insert.mockReturnValue({ select: () => ({ single: async () => ({ data: { id: 'new-item' }, error: null }) }) });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it('keeps the saved quick-added item and renders the warning when its photo upload fails', async () => {
@@ -77,4 +94,44 @@ it('keeps the saved quick-added item and renders the warning when its photo uplo
   expect(mock.remove).not.toHaveBeenCalled();
   expect(input.value).toBe('');
   expect(renderToStaticMarkup(render())).toContain('Saved, but the photo didn&#x27;t upload. Add it from the details page.');
+});
+
+it('confirms successful activity settings saves for three seconds and reports save failures', async () => {
+  vi.useFakeTimers();
+  const fields = new FormData();
+  fields.set('name', 'Winter sale');
+  fields.set('fx', '7');
+  fields.set('tax', '8');
+  fields.set('budget', '1000');
+  vi.stubGlobal('FormData', vi.fn(function () { return fields; }));
+  const list: List = {
+    id: 'activity', name: 'Sale', created_by: 'owner', default_tax_rate: 8, fx_cny_per_usd: 7, created_at: '',
+  };
+  const onSaved = vi.fn().mockResolvedValue(undefined);
+  const render = () => {
+    mock.stateIndex = mock.refIndex = 0;
+    return ActivityForm({ list, userId: 'owner', onSaved });
+  };
+  function submit() {
+    const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!;
+    onSubmit({ preventDefault: vi.fn() } as unknown as FormEvent);
+  }
+
+  submit();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(onSaved).toHaveBeenCalledExactlyOnceWith('activity');
+  expect(renderToStaticMarkup(render())).toContain('Saved ✓');
+  const cleanup = mock.effect?.();
+  vi.advanceTimersByTime(2999);
+  expect(renderToStaticMarkup(render())).toContain('Saved ✓');
+  vi.advanceTimersByTime(1);
+  expect(renderToStaticMarkup(render())).not.toContain('Saved ✓');
+  cleanup?.();
+
+  mock.saveBudget.mockRejectedValueOnce(new Error('Budget unavailable'));
+  submit();
+  await vi.advanceTimersByTimeAsync(0);
+  const failed = renderToStaticMarkup(render());
+  expect(failed).toContain('Activity details saved, but your budget was not saved: Budget unavailable');
+  expect(failed).not.toContain('Saved ✓');
 });

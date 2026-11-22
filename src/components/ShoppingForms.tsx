@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { Budget, Currency, Item, List, Option } from '../lib/types';
 import { uploadPhoto } from '../lib/photos';
 import { createList, deleteList, emptyOption, errorMessage, quickAdd, saveBudget, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
@@ -24,11 +24,18 @@ export function ConfirmDelete({ label, buttonLabel, busy, onDelete }: { label: s
   const [confirm, setConfirm] = useState(false);
   return confirm ? <div className="confirmation" role="group" aria-label={`Confirm ${label}`}><p>Delete {label}? This cannot be undone.</p><button type="button" disabled={busy} onClick={onDelete}>Confirm delete</button> <button type="button" disabled={busy} onClick={() => setConfirm(false)}>Keep it</button></div> : <button type="button" aria-label={`Delete ${label}`} disabled={busy} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
 }
-export function ActivityForm({ list, budget, userId, showForwarding = false, onSaved, onDeleted }: { list?: List; budget?: Budget; userId: string; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
+export function ActivityForm({ list, budget, userId, hasActivities = false, showForwarding = false, onSaved, onDeleted }: { list?: List; budget?: Budget; userId: string; hasActivities?: boolean; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
   const w = useWrite();
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(false), 3000);
+    return () => clearTimeout(timer);
+  }, [saved]);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault(); const f = new FormData(e.currentTarget);
     void w.run(async () => {
+      setSaved(false);
       const input = { name: str(f, 'name'), fx_cny_per_usd: num(f, 'fx'), default_tax_rate: num(f, 'tax') };
       if (!input.name || !(input.fx_cny_per_usd > 0)) throw new Error('Enter a name and an exchange rate greater than zero.');
       if (!list) { const created = await createList(userId, input, num(f, 'budget')); await onSaved(created.id); }
@@ -37,17 +44,20 @@ export function ActivityForm({ list, budget, userId, showForwarding = false, onS
         try { await saveBudget(list.id, userId, { amount_usd: num(f, 'budget'), forwarding_amount: showForwarding ? nullableNum(f, 'forwarding') : budget?.forwarding_amount ?? null, forwarding_currency: showForwarding ? str(f, 'forwardingCurrency') as Currency : budget?.forwarding_currency ?? null, forwarding_paid: showForwarding ? f.has('paid') : budget?.forwarding_paid ?? false }); }
         catch (e) { throw new Error(`Activity details saved, but your budget was not saved: ${errorMessage(e)}`); }
         await onSaved(list.id);
+        setSaved(true);
       }
     });
   }
-  return <section><h1>{list ? 'Activity settings' : 'Start your first activity'}</h1><form onSubmit={submit}>
+  return <section><h1>{list ? 'Activity settings' : hasActivities ? 'New activity' : 'Start your first activity'}</h1><form onSubmit={submit}>
     <Field label="Activity name"><input name="name" required defaultValue={list?.name ?? 'Black Friday 2026'} /></Field>
     <Field label="1 USD = ? CNY"><input name="fx" type="number" inputMode="decimal" min="0" step="any" required defaultValue={list?.fx_cny_per_usd ?? ''} /></Field>
     <p className="hint">Enter the rate yourself, e.g. from your bank app. A slightly lower number keeps CNY items on the safe side.</p>
     <Field label="Default tax rate (%)"><Amount name="tax" value={list?.default_tax_rate ?? 8} max={30} required /></Field>
     <Field label="My budget (USD)"><Amount name="budget" value={budget?.amount_usd} required /></Field>
     {showForwarding && <fieldset><legend>My international forwarding</legend><Field label="Forwarding amount"><Amount name="forwarding" value={budget?.forwarding_amount} /></Field><Field label="Forwarding currency"><CurrencySelect name="forwardingCurrency" value={budget?.forwarding_currency} /></Field><label className="checkbox"><input type="checkbox" name="paid" defaultChecked={budget?.forwarding_paid} /> Already paid</label></fieldset>}
-    <button disabled={w.busy}>{w.busy ? 'Saving…' : list ? 'Save settings' : 'Create activity'}</button>
+    <div className="activity-save"><button disabled={w.busy}>{w.busy ? 'Saving…' : list ? 'Save settings' : 'Create activity'}</button>
+      {list && <span role="status">{saved ? 'Saved ✓' : ''}</span>}
+    </div>
   </form>{list?.created_by === userId && <ConfirmDelete label="activity" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteList(list.id); await onDeleted?.(); }); }} />}{w.error && <p role="alert">{w.error}</p>}</section>;
 }
 export function QuickAdd({ listId, userId, refresh }: { listId: string; userId: string; refresh: () => Promise<void> }) {

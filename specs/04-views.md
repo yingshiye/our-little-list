@@ -1,6 +1,6 @@
 # 04 卡片墙、表格、排序、筛选、Together 总览
 
-状态：草稿，等用户审阅。依据：REQUIREMENTS.md 第 6 节「界面」。
+状态：用户已审阅并同意（价格排序改为：保留价格排序，没价格的按加入时间排在后面；另加「加入时间」排序）。依据：REQUIREMENTS.md 第 6 节「界面」。
 
 ## 目标
 东西多起来之后好找好比：同一份清单可以切换「卡片墙 / 紧凑表格」，能按优先级、价格、名称（中英文）、状态、最近修改排序，能按状态和优先级筛选；Together 页能把两个人的预算并排放，并看到两人全部的东西。黑五当天两个人坐在一起比价下单就靠这一页。
@@ -14,19 +14,20 @@
 ## 要做
 
 ### A. 纯函数（`src/lib/listview.ts`，必须有单元测试）
-1. `sortItems(rows, key, direction)`：`key` 为 `priority | price | name | status | updated`。
+1. `sortItems(rows, key, direction)`：`key` 为 `priority | price | name | status | added | updated`。
    - `priority`：must → want → if_deal（升序即「最重要在前」）
-   - `price`：按选定选项的**美元成本**（含税含运费，沿用 `optionCost`）；**没有选定选项或没有价格的放最后**，不论升降序
+   - `price`：按选定选项的**美元成本**（含税含运费，沿用 `optionCost`）；**没有选定选项或没有价格的放最后**，不论升降序；它们之间按加入时间排（新的在前）
    - `name`：用 `Intl.Collator(['zh-u-co-pinyin', 'en'], { numeric: true, sensitivity: 'base' })`，中英文混排时中文按拼音、英文按字母，数字按数值（`Item 2` 在 `Item 10` 前）
    - `status`：want → ordered → arrived → cancelled → returned
+   - `added`：按 `created_at`，默认最新在前（**这是默认排序**）
    - `updated`：按 `updated_at`，默认最新在前
    - 排序要**稳定**：键相同时保持原有顺序（原有顺序是创建时间倒序）
 2. `filterItems(rows, { statuses, priorities, ownerId })`：每个条件为空表示不筛；多个值是「或」，不同条件之间是「且」；`ownerId` 只在 Together 页用。
-3. 带单元测试，至少覆盖：中英文混排的名称顺序（例如 `苹果`、`Banana`、`香蕉`、`apple`、`Item 10`、`Item 2` 得到的顺序要写进断言）；价格排序时「未选定」和「没价格」永远在最后（升序和降序各一条）；价格相同保持稳定；筛选的或/且组合；空列表；`ownerId`。
+3. 带单元测试，至少覆盖：中英文混排的名称顺序（例如 `苹果`、`Banana`、`香蕉`、`apple`、`Item 10`、`Item 2` 得到的顺序要写进断言）；价格排序时「未选定」和「没价格」永远在最后（升序和降序各一条）；价格相同保持稳定；没价格的几件之间按加入时间排；`added` 排序升降序；筛选的或/且组合；空列表；`ownerId`。
 
 ### B. 列表组件 `ItemCollection`（Mine、对方页、Together 共用）
 1. 顶部一行控件（手机上可以折行）：视图切换（Cards / Table）、排序下拉 + 升降序按钮、筛选（状态、优先级，用可点选的小标签，不用多选下拉）、当前结果数（`7 of 12`）。
-2. **视图和排序方式记住**（localStorage，按页面分开记；读写失败不报错，用默认值：Cards、最近修改）。筛选**不记**，刷新后清空。
+2. **视图和排序方式记住**（localStorage，按页面分开记；读写失败不报错，用默认值：Cards、加入时间（新的在前））。筛选**不记**，刷新后清空。
 3. **卡片墙**：每张卡片：主图（没有主图用第一张照片，都没有用手账风格占位图）、名称、选定价格（美元；CNY 报价同时显示 ¥ 原价）、状态标签、优先级标签。Together 页每张卡片再显示「谁的」（小头像 + 名字，用此人的专属色做左边框或小圆点）。整张卡片可点，进详情页。手机上一行 2 张，≥640px 时一行 3 张。
 4. **紧凑表格**：小缩略图、名称、优先级、选项数、价格、状态；Together 页多一列「谁的」。375px 下**表格自己横向滚动**，不让整个页面横向滚动，名称列最少 120px。整行可点。
 5. 没有任何东西时显示空状态文字（Mine：`Nothing here yet — catch your first wish above.`；对方页：`{name} hasn't added anything yet.`）；有东西但被筛光时显示 `No wishes match these filters.` 和一个「Clear filters」按钮。

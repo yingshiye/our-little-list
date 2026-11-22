@@ -1,5 +1,5 @@
 import { useState, type FormEvent, type CSSProperties } from 'react';
-import { NavLink, Route, Routes, Navigate, useNavigate } from 'react-router-dom';
+import { NavLink, Route, Routes, Navigate, useMatch, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { signIn, signOut, saveProfile, validateProfile } from './lib/account';
 import { Notebook } from './components/Notebook';
@@ -40,7 +40,8 @@ export function ProfileSetup() {
 }
 function Home() {
   const { state } = useAuth(); const profile = state.profile!; const partner = state.partner?.display_name ?? 'Partner';
-  return <div className="notebook" style={{ '--personal': profile.color } as CSSProperties}><header><span className="brand">our little list</span><details className="account"><summary aria-label="Account menu"><Avatar animal={profile.animal} color={profile.color} /></summary><div className="menu"><NavLink to="/profile">Edit profile</NavLink><Logout /></div></details></header>
+  const personal = useMatch('/partner') ? state.partner?.color ?? defaultColors.bear : profile.color;
+  return <div className="notebook" style={{ '--personal': personal } as CSSProperties}><header><span className="brand">our little list</span><details className="account"><summary aria-label="Account menu"><Avatar animal={profile.animal} color={profile.color} /></summary><div className="menu"><NavLink to="/profile">Edit profile</NavLink><Logout /></div></details></header>
     <nav aria-label="Notebook pages"><NavLink to="/" end>Mine</NavLink><NavLink to="/partner">{partner}</NavLink><NavLink to="/together">Together</NavLink></nav>
     <main className="paper"><Notebook /></main></div>;
 }

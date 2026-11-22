@@ -23,6 +23,29 @@ it('only creator has activity deletion and forwarding is conditional', () => {
 });
 it('paid forwarding and actual spent are visible in summary', () => { const budget = { amount_usd: 600, forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true } as Budget; const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />); expect(html).toContain('$110.00'); expect(html).toContain('Paid'); expect(html).toContain('$490.00'); });
 
+it('shows an accessible progress bar and the amount over budget', () => {
+  const budget = { amount_usd: 40, forwarding_amount: null, forwarding_currency: null, forwarding_paid: false } as Budget;
+  const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />).replace(/<!--.*?-->/g, '');
+  expect(html).toContain('role="progressbar"');
+  expect(html).toContain('aria-label="Spent and planned $50.00 of $40.00"');
+  expect(html).toContain('aria-valuemax="40"');
+  expect(html).toContain('aria-valuenow="40"');
+  expect(html).toContain('Over by $10.00');
+});
+
+it('does not show a progress bar when the budget is absent or zero', () => {
+  const zero = { amount_usd: 0, forwarding_amount: null, forwarding_currency: null, forwarding_paid: false } as Budget;
+  for (const budget of [undefined, zero]) {
+    expect(renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />)).not.toContain('role="progressbar"');
+  }
+});
+
+it('uses the first-activity title only when no activities exist', () => {
+  const form = (hasActivities: boolean) => renderToString(<ActivityForm hasActivities={hasActivities} userId="a" onSaved={async () => {}} />);
+  expect(form(false)).toContain('<h1>Start your first activity</h1>');
+  expect(form(true)).toContain('<h1>New activity</h1>');
+});
+
 const itemPhoto = { id: 'photo', item_id: item.id, option_id: null, owner_id: item.owner_id, path_full: 'photo-full.jpg', path_thumb: 'photo-thumb.jpg', width: 1200, height: 2400, created_at: '' };
 function renderPhotoDetail(owner: boolean) {
   return renderToString(<MemoryRouter><ItemDetail item={item} list={list} options={[option]} photos={[itemPhoto]} owner={owner} refresh={async () => {}} onDeleted={async () => {}} /></MemoryRouter>);

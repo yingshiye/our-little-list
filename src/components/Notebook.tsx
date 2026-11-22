@@ -1,35 +1,40 @@
-import { useEffect, useState } from 'react';
-import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { Link, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import type { Budget, Item, List, Option, Photo } from '../lib/types';
+import { budgetProgressWidths } from '../lib/listview';
+import type { Budget, Item, List, Option, Photo, Profile } from '../lib/types';
 import { budgetSummary, formatUSD, hasCnyItems, hasPrice, lowestOptions, optionCost } from '../lib/money';
 import { deletePhoto, setMainPhoto, uploadPhoto } from '../lib/photos';
 import { deleteItem, deleteOption, errorMessage, loadNotebook, readActivity, rememberActivity, saveItem, type NotebookData } from '../lib/shopping';
 import { safeUrl } from '../lib/stores';
-import { PhotoGallery, PhotoImage, usePhotoUrls, type PhotoActions } from './Photos';
+import { Avatar, defaultColors } from './Avatar';
+import { ItemCollection } from './ItemCollection';
+import { PhotoGallery, usePhotoUrls, type PhotoActions } from './Photos';
 import { ActivityForm, ConfirmDelete, ItemForm, OptionForm, QuickAdd, useWrite } from './ShoppingForms';
-export function BudgetPanel({ items, options, budget, list }: { items: Item[]; options: Option[]; budget?: Budget; list: List }) {
+export function BudgetPanel({ items, options, budget, list, person }: {
+  items: Item[]; options: Option[]; budget?: Budget; list: List;
+  person?: Pick<Profile, 'display_name' | 'animal' | 'color'>;
+}) {
   const s = budgetSummary(items, options, budget, list);
-  return <section className="budget"><h2>Budget notes</h2>{!budget && <p>No budget yet</p>}<dl className="summary-grid">{[
+  const amount = budget?.amount_usd ?? 0;
+  const total = s.spent + s.expected;
+  const over = total - amount;
+  const { spentWidth, expectedWidth } = budgetProgressWidths(amount, s.spent, s.expected);
+  return <section className="budget" style={person ? { '--personal': person.color } as CSSProperties : undefined}>
+    <h2 className="budget-heading">{person ? <><Avatar animal={person.animal} color={person.color} size={36} /><span>{person.display_name}</span></> : 'Budget notes'}</h2>
+    {amount > 0 && <>
+      <div className={over > 0 ? 'budget-progress is-over' : 'budget-progress'} role="progressbar"
+        aria-valuenow={Math.min(total, amount)} aria-valuemax={amount}
+        aria-label={`Spent and planned ${formatUSD(total)} of ${formatUSD(amount)}`}>
+        <span className="budget-spent" style={{ width: `${spentWidth}%` }} />
+        <span className="budget-expected" style={{ width: `${expectedWidth}%` }} />
+      </div>
+      {over > 0 && <p className="budget-warning">Over by {formatUSD(over)}</p>}
+    </>}
+    {!budget && <p>No budget yet</p>}<dl className="summary-grid">{[
     ['Budget', budget ? formatUSD(budget.amount_usd) : 'No budget yet'], ['Spent (actual)', formatUSD(s.spent)], ['Still to spend', formatUSD(s.expected)], ['Remaining', budget ? formatUSD(s.remaining) : 'No budget yet'], ['If deal (separate)', formatUSD(s.ifDeal)], ['Not chosen', String(s.unchosen)], ['No price yet', String(s.unpriced)],
     ['Forwarding', budget?.forwarding_amount != null ? `${budget.forwarding_currency === 'CNY' ? '¥' : '$'}${budget.forwarding_amount.toFixed(2)} · ${budget.forwarding_paid ? 'Paid' : 'Estimated'} · ${formatUSD(s.forwarding)} included` : 'Not set'],
   ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></section>;
-}
-export function ItemList({ items, options, photos, list }: { items: Item[]; options: Option[]; photos: Photo[]; list: List }) {
-  const mainPhotos = items.map(item => photos.find(photo => photo.item_id === item.id && photo.id === item.main_photo_id)
-    ?? photos.find(photo => photo.item_id === item.id));
-  const { urls } = usePhotoUrls(mainPhotos.flatMap(photo => photo ? [photo.path_thumb] : []));
-  return <div className="item-list">{!items.length && <p>No wishes yet.</p>}{items.map((item, index) => {
-    const chosen = options.find(o => o.id === item.chosen_option_id && o.item_id === item.id);
-    const photo = mainPhotos[index], url = photo && urls.get(photo.path_thumb);
-    return <Link className="item-row" key={item.id} to={`/items/${item.id}`}>
-      <div className="item-thumb"><PhotoImage key={`${photo?.path_thumb ?? ''}:${url ?? ''}`} path={photo?.path_thumb} url={url} name={item.name} width={64} height={64} /></div>
-      <div className="item-row-copy">
-        <strong>{item.name}</strong><div className="tags"><span>{item.priority}</span><span>{item.status}</span><span>{options.filter(o => o.item_id === item.id).length} options</span></div>
-        {chosen && !hasPrice(chosen) ? <span className="tag">No price yet</span> : chosen ? <span>{formatUSD(optionCost(chosen, item.quantity, list))}{chosen.currency === 'CNY' && ` (¥${chosen.price.toFixed(2)} each)`}</span> : <span className="tag">Not chosen</span>}
-      </div>
-    </Link>;
-  })}</div>;
 }
 export function ItemDetail({ item, list, options, photos = [], owner, refresh, onDeleted }: { item: Item; list: List; options: Option[]; photos?: Photo[]; owner: boolean; refresh: () => Promise<void>; onDeleted: () => Promise<void> }) {
   const [editing, setEditing] = useState<string | null>(null); const w = useWrite();
@@ -103,6 +108,7 @@ function DetailRoute({ data, userId, refresh, select }: { data: NotebookData; us
 }
 export function Notebook() {
   const { state } = useAuth(); const userId = state.userId!; const partnerName = state.partner?.display_name ?? 'Partner'; const navigate = useNavigate();
+  const { pathname } = useLocation();
   const storageKey = `our-little-list:activity:${userId}`;
   const [data, setData] = useState<NotebookData | null>(null), [error, setError] = useState(''), [selected, setSelected] = useState(() => readActivity(storageKey));
   async function refresh() { const loaded = await loadNotebook(); setData(loaded); setError(''); }
@@ -112,15 +118,48 @@ export function Notebook() {
   useEffect(() => { if (list) select(list.id); }, [list?.id]);
   if (!data) return <><Routes><Route path="/partner" element={<h1>{partnerName}</h1>} /></Routes>{error ? <><p role="alert">{error}</p><button onClick={() => { void refresh().catch(e => setError(errorMessage(e))); }}>Try again</button></> : <p role="status">Opening your wishes…</p>}</>;
   async function saved(id: string) { await refresh(); select(id); }
-  if (!list) return <ActivityForm userId={userId} onSaved={async id => { await saved(id); navigate('/'); }} />;
-  const own = data.items.filter(i => i.list_id === list.id && i.owner_id === userId), partner = data.items.filter(i => i.list_id === list.id && i.owner_id !== userId);
+  const isOverview = /^\/(partner|together)\/?$/i.test(pathname);
+  const createActivity = async (id: string) => { await saved(id); navigate('/'); };
+  if (!list) return isOverview ? <p>No activity yet.</p> : <ActivityForm userId={userId} onSaved={createActivity} />;
+  const items = data.items.filter(i => i.list_id === list.id);
+  const own = items.filter(i => i.owner_id === userId), partner = items.filter(i => i.owner_id !== userId);
   const myBudget = data.budgets.find(b => b.list_id === list.id && b.user_id === userId), partnerBudget = data.budgets.find(b => b.list_id === list.id && b.user_id !== userId);
-  return <><div className="activity-bar"><label className="field"><span>Current activity</span><select value={list.id} onChange={e => { select(e.target.value); navigate('/'); }}>{data.lists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label><Link to="/settings">Activity settings</Link><Link to="/activities/new">New activity</Link></div>
-    <Routes><Route path="/" element={<><h1>Mine</h1><BudgetPanel items={own} options={data.options} budget={myBudget} list={list} /><QuickAdd key={list.id} listId={list.id} userId={userId} refresh={refresh} /><ItemList items={own} options={data.options} photos={data.photos} list={list} /></>} />
-      <Route path="/partner" element={<><h1>{partnerName}</h1><BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} /><ItemList items={partner} options={data.options} photos={data.photos} list={list} /></>} />
-      <Route path="/together" element={<><h1>Together</h1><p>Our plans, side by side. More in milestone 4.</p><h2>{state.profile!.display_name}</h2><BudgetPanel items={own} options={data.options} budget={myBudget} list={list} /><h2>{partnerName}</h2><BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} /></>} />
+  const me = state.profile!;
+  const partnerPerson = state.partner ?? {
+    user_id: partner[0]?.owner_id ?? partnerBudget?.user_id ?? '',
+    display_name: partnerName, animal: 'bear' as const, color: defaultColors.bear,
+  };
+  const collection = { options: data.options, photos: data.photos, list };
+  const viewKey = (page: string) => `our-little-list:view:${userId}:${page}`;
+  return <><div className="activity-bar">
+      <label className="field"><span>Current activity</span><select value={list.id} onChange={e => {
+        select(e.target.value);
+        if (!isOverview) navigate('/');
+      }}>{data.lists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
+      {!isOverview && <><Link to="/settings">Activity settings</Link><Link to="/activities/new">New activity</Link></>}
+    </div>
+    <Routes>
+      <Route path="/" element={<><h1>Mine</h1>
+        <BudgetPanel items={own} options={data.options} budget={myBudget} list={list} />
+        <QuickAdd key={list.id} listId={list.id} userId={userId} refresh={refresh} />
+        <ItemCollection key={viewKey('mine')} storageKey={viewKey('mine')} {...collection} items={own}
+          emptyMessage="Nothing here yet — catch your first wish above." />
+      </>} />
+      <Route path="/partner" element={<><h1>{partnerName}</h1>
+        <BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} />
+        <ItemCollection key={viewKey('partner')} storageKey={viewKey('partner')} {...collection} items={partner}
+          emptyMessage={`${partnerName} hasn't added anything yet.`} />
+      </>} />
+      <Route path="/together" element={<><h1>Together</h1>
+        <div className="together-budgets">
+          <BudgetPanel items={own} options={data.options} budget={myBudget} list={list} person={me} />
+          <BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} person={partnerPerson} />
+        </div>
+        <ItemCollection key={viewKey('together')} storageKey={viewKey('together')} {...collection} items={items}
+          owners={{ me, partner: partnerPerson }} emptyMessage="Neither of you has added any wishes yet." />
+      </>} />
       <Route path="/settings" element={<ActivityForm key={list.id} list={list} userId={userId} budget={myBudget} showForwarding={hasCnyItems(own, data.options) || myBudget?.forwarding_amount != null} onSaved={saved} onDeleted={async () => { await refresh(); navigate('/'); }} />} />
-      <Route path="/activities/new" element={<ActivityForm userId={userId} onSaved={async id => { await saved(id); navigate('/'); }} />} />
+      <Route path="/activities/new" element={<ActivityForm hasActivities userId={userId} onSaved={createActivity} />} />
       <Route path="/items/:id" element={<DetailRoute data={data} userId={userId} refresh={refresh} select={select} />} /><Route path="*" element={<p>Page not found. <Link to="/">Back to notebook</Link></p>} />
     </Routes></>;
 }
