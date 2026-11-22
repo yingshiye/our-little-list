@@ -15,6 +15,21 @@ it('renders partner details with no editing controls or forms', () => {
   for (const text of ['SALE', 'Warm lining', '2026-11-27', 'CNY 360.00', 'Blue', 'Taobao', '123 Main St', '9–5', 'Chosen', 'Lowest', 'Price may have changed', 'Open product link']) expect(html).toContain(text);
 });
 it('renders owner editing controls and inline deletion entry points', () => { const html = renderDetail(true); for (const text of ['Save item', 'Choose this', 'Edit option', 'Add option', 'Delete item', 'Delete option']) expect(html).toContain(text); });
+it('includes Talk about it for both item owners and partners', () => {
+  const people = {
+    me: { user_id: 'a', display_name: 'Alice', animal: 'bunny' as const, color: '#E9A6AF' },
+    partner: { user_id: 'b', display_name: 'Bob', animal: 'bear' as const, color: '#B8A1CB' },
+  };
+  for (const owner of [true, false]) {
+    const wish = { ...item, owner_id: owner ? 'a' : 'b' };
+    const html = renderToString(<MemoryRouter><ItemDetail item={wish} list={list} options={[]} people={people}
+      owner={owner} refresh={async () => {}} onDeleted={async () => {}} /></MemoryRouter>);
+    expect(html).toContain('Talk about it');
+    expect(html).toContain('aria-label="Want it badly"');
+    expect(html).toContain('Write a note');
+    if (!owner) expect(html).not.toContain('Save item');
+  }
+});
 it('freshly checked prices have no stale-price label', () => expect(renderDetail(false, [{ ...option, price_checked_at: new Date().toISOString() }])).not.toContain('Price may have changed'));
 it('missing partner budget renders No budget yet', () => expect(renderToString(<BudgetPanel items={[]} options={[]} list={list} />)).toContain('No budget yet'));
 it('only creator has activity deletion and forwarding is conditional', () => {

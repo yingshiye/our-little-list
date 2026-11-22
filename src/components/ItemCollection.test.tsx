@@ -211,3 +211,49 @@ it('shares the same chosen-price text across views and sorts by USD cost includi
     expect(markup.indexOf('Desk lamp')).toBeLessThan(markup.indexOf('No price yet'));
   }
 });
+
+it('shows only the latest note by somebody else, with a 40-character preview and nonzero reaction totals', () => {
+  const note = { id: 'old', item_id: item.id, author_id: owners.partner.user_id, created_at: date, body: 'Previous note' };
+  const newest = { ...note, id: 'new', created_at: '2026-11-22T12:00:00Z', body: `${'字'.repeat(39)}more text` };
+  const social = {
+    comments: [
+      newest, note,
+      { ...note, id: 'mine', author_id: owners.me.user_id, created_at: '2026-11-23T12:00:00Z', body: 'My newer note' },
+    ],
+    reactions: [
+      { item_id: item.id, user_id: owners.me.user_id, emoji: 'heart' as const, created_at: date },
+      { item_id: item.id, user_id: owners.partner.user_id, emoji: 'love' as const, created_at: date },
+    ],
+  };
+  for (const pageOwners of [undefined, owners]) {
+    const cards = html(render({ social, people: owners, owners: pageOwners }));
+    expect(cards.match(/class="card-note"/g)).toHaveLength(1);
+    expect(cards).toMatch(/class="card-note".*?cat avatar/);
+    expect(cards).toContain(`${'字'.repeat(39)}…`);
+    for (const hidden of ['more text', 'Previous note', 'My newer note', '😐', '👎']) expect(cards).not.toContain(hidden);
+    expect(cards).toContain('❤️ 1');
+    expect(cards).toContain('🔥 1');
+    expect(cards.match(/class="card-reactions"/g)).toHaveLength(1);
+  }
+
+  const afterDeletion = html(render({ social: { ...social, comments: social.comments.slice(1) }, people: owners }));
+  expect(afterDeletion).toContain('Previous note');
+});
+
+it('shows all note counts in the table, blanks the zero counts and omits reaction or note text', () => {
+  const social = {
+    comments: [
+      { id: '1', item_id: item.id, author_id: 'alex', body: 'My table note', created_at: date },
+      { id: '2', item_id: item.id, author_id: 'sam', body: 'Their table note', created_at: date },
+    ],
+    reactions: [{ item_id: item.id, user_id: owners.me.user_id, emoji: 'heart' as const, created_at: date }],
+  };
+  const collection = () => render({ social, people: owners });
+  press(collection(), 'Table');
+  const table = html(collection());
+  expect(table).toContain('<th scope="col" class="item-note-count">Notes</th>');
+  expect(table).toContain('<td class="item-note-count">2</td>');
+  expect(table).toContain('<td class="item-note-count"></td>');
+  expect(table).not.toContain('table note');
+  expect(table).not.toContain('❤️');
+});

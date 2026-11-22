@@ -121,3 +121,30 @@ dt { color: var(--muted); font-size: .85rem; } dd { margin: 4px 0 0; overflow-wr
   .item-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .tags .tag-status { background: var(--selected); border-style: solid; }
+
+.item-talk { margin: 24px 0; min-width: 0; }
+.reaction-buttons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(44px, 1fr));
+  gap: 8px;
+  max-width: 360px;
+}
+.reaction-buttons button { min-width: 44px; padding-inline: 4px; overflow-wrap: anywhere; }
+.reaction-buttons button[aria-pressed='true'] { background: var(--selected); }
+.item-talk button { min-width: 44px; max-width: 100%; }
+.comment-list { list-style: none; padding: 0; margin: 16px 0; }
+.comment-list li { padding: 12px 0; border-bottom: 1px dashed var(--border); }
+.comment-meta, .comment-author, .card-note, .card-reactions { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.comment-meta { justify-content: space-between; flex-wrap: wrap; }
+.comment-author { overflow-wrap: anywhere; color: var(--text); }
+.comment-author strong { color: color-mix(in srgb, var(--text) 78%, var(--personal)); }
+.comment-author svg, .card-note svg { display: block; flex-shrink: 0; }
+.comment-meta time, .comment-counter { color: var(--muted); font-size: .85rem; }
+.comment-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 8px 0; }
+.comment-counter { align-self: center; }
+.wish-card-copy { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.card-note, .card-reactions { color: var(--muted); font-size: .85rem; }
+.card-note > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.card-reactions { flex-wrap: wrap; }
+.card-reactions > span { white-space: nowrap; }
+.item-table .item-note-count { width: 1%; text-align: center; padding-inline: 4px; }
