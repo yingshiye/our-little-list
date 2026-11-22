@@ -8,16 +8,16 @@ export async function signIn(email: string, password: string) {
   const { error } = await client().auth.signInWithPassword({ email, password });
   if (error) throw error;
 }
-export async function signOut() {
-  const { error } = await client().auth.signOut();
+export async function signOut(scope?: 'local') {
+  const { error } = await client().auth.signOut(scope ? { scope } : undefined);
   if (error) throw error;
 }
 export async function loadAccount(userId: string) {
-  const { data: member, error } = await client().from('members').select('user_id').eq('user_id', userId).maybeSingle();
-  if (error) throw error;
+  const { data: member, error, status } = await client().from('members').select('user_id').eq('user_id', userId).maybeSingle();
+  if (error) throw Object.assign(error, { status });
   if (!member) return { member: false, profile: null, partner: null };
-  const { data, error: profileError } = await client().from('profiles').select('*');
-  if (profileError) throw profileError;
+  const { data, error: profileError, status: profileStatus } = await client().from('profiles').select('*');
+  if (profileError) throw Object.assign(profileError, { status: profileStatus });
   const profiles = data as Profile[];
   return { member: true, profile: profiles.find(p => p.user_id === userId) ?? null, partner: profiles.find(p => p.user_id !== userId) ?? null };
 }

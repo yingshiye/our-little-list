@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { enter, fadeOut, settled, statusIn } from '../motion';
+import { WritingControl } from './MotionFeedback';
 import type { Budget, Currency, Item, List, Option } from '../lib/types';
 import { uploadPhoto } from '../lib/photos';
 import { createList, deleteList, emptyOption, errorMessage, quickAdd, saveBudget, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
@@ -55,8 +58,13 @@ export function ActivityForm({ list, budget, userId, hasActivities = false, show
     <Field label="Default tax rate (%)"><Amount name="tax" value={list?.default_tax_rate ?? 8} max={30} required /></Field>
     <Field label="My budget (USD)"><Amount name="budget" value={budget?.amount_usd} required /></Field>
     {showForwarding && <fieldset><legend>My international forwarding</legend><Field label="Forwarding amount"><Amount name="forwarding" value={budget?.forwarding_amount} /></Field><Field label="Forwarding currency"><CurrencySelect name="forwardingCurrency" value={budget?.forwarding_currency} /></Field><label className="checkbox"><input type="checkbox" name="paid" defaultChecked={budget?.forwarding_paid} /> Already paid</label></fieldset>}
-    <div className="activity-save"><button disabled={w.busy}>{w.busy ? 'Saving…' : list ? 'Save settings' : 'Create activity'}</button>
-      {list && <span role="status">{saved ? 'Saved ✓' : ''}</span>}
+    <div className="activity-save">
+      <WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Saving…' : undefined}>{list ? 'Save settings' : 'Create activity'}</button></WritingControl>
+      {list && <>
+        <span role="status" className="visually-hidden">{saved ? 'Saved ✓' : ''}</span>
+        <AnimatePresence>{saved && <motion.span key="saved" className="save-notice" aria-hidden="true"
+          initial={statusIn} animate={settled} exit={fadeOut} transition={enter}>Saved ✓</motion.span>}</AnimatePresence>
+      </>}
     </div>
   </form>{list?.created_by === userId && <ConfirmDelete label="activity" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteList(list.id); await onDeleted?.(); }); }} />}{w.error && <p role="alert">{w.error}</p>}</section>;
 }
@@ -81,7 +89,7 @@ export function QuickAdd({ listId, userId, refresh }: { listId: string; userId: 
     if (photoInput.current) photoInput.current.value = '';
     setName(''); setUrl(''); setPrice(''); setCurrency('USD'); await refresh();
   }); }
-  return <section className="quick-add"><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Product link or share text (optional)"><input value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><button disabled={w.busy}>{w.busy ? 'Adding…' : 'Add item'}</button>{photoWarning && <p role="alert">{photoWarning}</p>}{w.error && <p role="alert">{w.error}</p>}</form></section>;
+  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Product link or share text (optional)"><input value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{photoWarning && <p role="alert">{photoWarning}</p>}{w.error && <p role="alert">{w.error}</p>}</form></section>;
 }
 export function ItemForm({ item, refresh }: { item: Item; refresh: () => Promise<void> }) {
   const w = useWrite(); const [status, setStatus] = useState(item.status);
@@ -91,7 +99,7 @@ export function ItemForm({ item, refresh }: { item: Item; refresh: () => Promise
     <Field label="Item name"><input name="name" required defaultValue={item.name} /></Field><Field label="Priority"><select name="priority" defaultValue={item.priority}><option value="must">Must buy</option><option value="want">Want</option><option value="if_deal">If deal</option></select></Field><Field label="Quantity"><input name="quantity" type="number" min="1" step="1" required defaultValue={item.quantity} /></Field>
     <Field label="Coupon code"><input name="coupon" defaultValue={item.coupon_code ?? ''} /></Field><Field label="Deadline"><input name="deadline" type="date" defaultValue={item.deadline ?? ''} /></Field><Field label="Notes"><textarea name="notes" defaultValue={item.notes ?? ''} /></Field><Field label="Status"><select value={status} onChange={e => setStatus(e.target.value as Item['status'])}>{['want', 'ordered', 'arrived', 'cancelled', 'returned'].map(s => <option key={s}>{s}</option>)}</select></Field>
     {['ordered', 'arrived'].includes(status) && <fieldset><legend>Actual total spent (including shipping)</legend><Field label="Actual amount"><Amount name="actual" value={item.actual_amount} /></Field><Field label="Actual currency"><CurrencySelect name="actualCurrency" value={item.actual_currency} /></Field></fieldset>}
-    <button disabled={w.busy}>Save item</button>{w.error && <p role="alert">{w.error}</p>}
+    <WritingControl busy={w.busy}><button disabled={w.busy}>Save item</button></WritingControl>{w.error && <p role="alert">{w.error}</p>}
   </form>;
 }
 export function OptionForm({ itemId, previous, onSaved, onCancel }: { itemId: string; previous?: Option; onSaved: () => Promise<void>; onCancel: () => void }) {
@@ -109,6 +117,6 @@ export function OptionForm({ itemId, previous, onSaved, onCancel }: { itemId: st
     {draft.channel === 'in_person' && <>{text('address', 'Address')}{text('map_url', 'Map link')}{text('hours_note', 'Hours note')}</>}
     <Field label="Tax rate (%) — blank uses activity default"><input type="number" inputMode="decimal" min="0" max="30" step="any" value={draft.tax_rate ?? ''} onChange={e => setDraft({ ...draft, tax_rate: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
     <Field label="Store shipping per order"><input type="number" inputMode="decimal" min="0" step="any" value={draft.shipping_amount ?? ''} onChange={e => setDraft({ ...draft, shipping_amount: e.target.value === '' ? null : Number(e.target.value), shipping_currency: draft.shipping_currency ?? 'USD' })} /></Field><Field label="Shipping currency"><select value={draft.shipping_currency ?? 'USD'} onChange={e => setDraft({ ...draft, shipping_currency: e.target.value as Currency })}><option>USD</option><option>CNY</option></select></Field><p className="hint">International forwarding belongs in Activity settings.</p>
-    <button disabled={w.busy}>Save option</button><button type="button" disabled={w.busy} onClick={onCancel}>Cancel</button>{w.error && <p role="alert">{w.error}</p>}
+    <WritingControl busy={w.busy}><button disabled={w.busy}>Save option</button></WritingControl><button type="button" disabled={w.busy} onClick={onCancel}>Cancel</button>{w.error && <p role="alert">{w.error}</p>}
   </form>;
 }

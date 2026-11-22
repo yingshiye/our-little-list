@@ -53,6 +53,18 @@ vi.mock('react', async importOriginal => {
     },
   };
 });
+vi.mock('motion/react', async importOriginal => {
+  const actual = await importOriginal<typeof import('motion/react')>();
+  return {
+    ...actual,
+    motion: new Proxy(actual.motion, {
+      get(target, property, receiver) {
+        if (property === 'li') return ({ children }: import('react').ComponentProps<'li'>) => <li>{children}</li>;
+        return Reflect.get(target, property, receiver);
+      },
+    }),
+  };
+});
 vi.mock('../lib/social', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/social')>(),
   ...mocks,

@@ -1,4 +1,7 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type Ref } from 'react';
+import { AnimatePresence, motion, useIsPresent } from 'motion/react';
+import { enter, fadeOut, layout, liftIn, settled } from '../motion';
+import { RollingCount, WritingControl } from './MotionFeedback';
 import { addComment, commentLength, commentLimit, deleteComment, loadSocial, reactionSummary, setReaction, sortComments, type SocialData } from '../lib/social';
 import type { Profile, Reaction } from '../lib/types';
 import { Avatar, defaultColors } from './Avatar';
@@ -12,12 +15,20 @@ const timestamp = new Intl.DateTimeFormat('en-US', {
 });
 const empty: SocialData = { comments: [], reactions: [] };
 
+function NoteRow({ ref, children }: { ref?: Ref<HTMLLIElement>; children: ReactNode }) {
+  const present = useIsPresent();
+  return <motion.li ref={ref} inert={!present} layout="position" initial={liftIn} animate={settled}
+    exit={fadeOut} transition={{ ...enter, layout }}>{children}</motion.li>;
+}
+
 export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeople }) {
   const myId = people.me.user_id;
   const [data, setData] = useState<SocialData | null>(null);
   const [loadError, setLoadError] = useState('');
   const [warning, setWarning] = useState('');
   const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [popping, setPopping] = useState<Reaction['emoji'] | null>(null);
   const [sentId, setSentId] = useState<string>();
   const sentNote = useRef<HTMLLIElement>(null);
   const revision = useRef(0);
@@ -75,10 +86,15 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
     event.preventDefault();
     if (!data) return;
     run(async () => {
-      const note = await addComment(itemId, myId, draft);
-      setData({ ...data, comments: sortComments([...data.comments, note]) });
-      setDraft(current => current === draft ? '' : current);
-      setSentId(note.id);
+      setSending(true);
+      try {
+        const note = await addComment(itemId, myId, draft);
+        setData({ ...data, comments: sortComments([...data.comments, note]) });
+        setDraft(current => current === draft ? '' : current);
+        setSentId(note.id);
+      } finally {
+        setSending(false);
+      }
     });
   }
 
@@ -86,6 +102,11 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
     if (!data) return;
     run(async () => {
       const target = pressed ? null : emoji;
+      setPopping(target);
+      if (target && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function'
+        && typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === false) {
+        navigator.vibrate(10);
+      }
       const others = data.reactions.filter(row => row.user_id !== myId);
       const optimistic: Reaction[] = target === null ? [] : [
         { item_id: itemId, user_id: myId, emoji: target, created_at: new Date().toISOString() },
@@ -97,6 +118,7 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
         setData({ ...data, reactions: [...others, ...result.reactions] });
         setWarning(result.warning ?? '');
       } catch (error) {
+        setPopping(null);
         setData(data);
         throw error;
       }
@@ -112,7 +134,7 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
         const countId = `reaction-count-${itemId}-${emoji}`;
         return <button key={emoji} type="button" aria-label={label} aria-describedby={countId} aria-pressed={pressed}
           disabled={!data || write.busy} onClick={() => react(emoji, pressed)}>
-          <span aria-hidden="true">{symbol}</span> <span id={countId}>{count}</span>
+          <span className="reaction-emoji" data-pop={pressed && popping === emoji ? true : undefined} aria-hidden="true">{symbol}</span> <RollingCount id={countId} count={count} />
         </button>;
       })}
     </div>
@@ -120,13 +142,14 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
     {loadError && <p role="status">{loadError}</p>}
     {!data && !loadError && <p role="status">Opening notes…</p>}
     {data && comments.length === 0 && <p>No notes yet. Say hi.</p>}
-    {comments.length > 0 && <ul className="comment-list">
+    <ul className="comment-list">
+      <AnimatePresence mode="popLayout">
       {comments.map(note => {
         const mine = note.author_id === myId;
         const author = mine ? people.me : people.partner;
         const known = author.user_id === note.author_id;
         const color = known ? author.color : defaultColors.bear;
-        return <li key={note.id} ref={note.id === sentId ? sentNote : undefined}>
+        return <NoteRow key={note.id} ref={note.id === sentId ? sentNote : undefined}>
           <div className="comment-meta">
             <span className="comment-author" style={{ '--personal': color } as CSSProperties}>
               <span aria-hidden="true"><Avatar animal={known ? author.animal : 'bear'} color={color} size={24} /></span>
@@ -141,14 +164,15 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
               setData(current => current && { ...current, comments: current.comments.filter(row => row.id !== note.id) });
             });
           }} />}
-        </li>;
+        </NoteRow>;
       })}
-    </ul>}
+      </AnimatePresence>
+    </ul>
     <form onSubmit={send}>
       <Field label="Write a note"><textarea value={draft} onChange={e => setDraft(e.target.value)}
         onPaste={e => e.stopPropagation()} /></Field>
       <div className="actions">
-        <button disabled={!data || write.busy}>Send</button>
+        <WritingControl busy={sending}><button disabled={!data || write.busy}>Send</button></WritingControl>
         {length > 450 && <span className="comment-counter" role="status">
           {length > commentLimit ? `${length - commentLimit} over the limit` : `${commentLimit - length} left`}
         </span>}

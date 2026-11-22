@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { signedUrls } from '../lib/photos';
 import type { Item, Photo } from '../lib/types';
 import { ConfirmDelete } from './ShoppingForms';
+import { WritingControl } from './MotionFeedback';
 
 const emptyUrls: ReadonlyMap<string, string> = new Map();
 
@@ -24,9 +25,15 @@ export function PhotoImage({ path, url, name, width, height }: {
   path?: string; url?: string; name: string; width: number; height: number;
 }) {
   const [replacement, setReplacement] = useState<string>();
+  const [loadedSource, setLoadedSource] = useState<string>();
+  const image = useRef<HTMLImageElement>(null);
   const [failed, setFailed] = useState(false);
   const retried = useRef(false);
   const source = replacement ?? url;
+  const loaded = source && loadedSource === source;
+  useEffect(() => {
+    if (image.current?.complete && image.current.naturalWidth > 0) setLoadedSource(source);
+  }, [source]);
 
   function reload() {
     setFailed(true);
@@ -40,10 +47,13 @@ export function PhotoImage({ path, url, name, width, height }: {
       }
     }).catch(() => {});
   }
-  if (!source || failed) {
-    return <span className="photo-placeholder" aria-hidden="true" style={{ width, aspectRatio: `${width} / ${height}` }}>▧</span>;
-  }
-  return <img key={replacement ? 'retry' : 'initial'} src={source} alt={name} width={width} height={height} loading="lazy" onError={reload} />;
+  const placeholder = <span className="photo-placeholder" aria-hidden="true" style={{ width, aspectRatio: `${width} / ${height}` }}>▧</span>;
+  if (!source || failed) return placeholder;
+  return <span className="photo-frame" data-loaded={loaded ? true : undefined}>
+    {placeholder}
+    <img key={replacement ? 'retry' : 'initial'} ref={image} src={source} alt={name} width={width} height={height}
+      loading="lazy" onLoad={() => setLoadedSource(source)} onError={reload} />
+  </span>;
 }
 
 function PhotoViewer({ itemName, photo, onClose }: { itemName: string; photo: Photo; onClose: () => void }) {
@@ -64,6 +74,7 @@ function PhotoViewer({ itemName, photo, onClose }: { itemName: string; photo: Ph
 
 export type PhotoActions = {
   busy: boolean;
+  uploading: boolean;
   add: (files: File[]) => void;
   remove: (photo: Photo) => void;
   makeMain: (id: string) => void;
@@ -82,7 +93,7 @@ export function PhotoGallery({ item, photos, urls, actions }: {
         e.currentTarget.value = '';
         if (files.length) actions.add(files);
       }} />
-      <button type="button" disabled={actions.busy} onClick={() => input.current?.click()}>Add photo</button>
+      <WritingControl busy={actions.uploading}><button type="button" disabled={actions.busy} onClick={() => input.current?.click()}>Add photo</button></WritingControl>
     </div>}
     {photos.length > 0 && <ul className="photo-grid">
       {photos.map((photo, index) => {

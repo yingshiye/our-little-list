@@ -21,6 +21,18 @@ vi.mock('react', async importOriginal => {
     },
   };
 });
+vi.mock('motion/react', async importOriginal => {
+  const actual = await importOriginal<typeof import('motion/react')>();
+  return {
+    ...actual,
+    motion: new Proxy(actual.motion, {
+      get(target, property, receiver) {
+        if (property === 'tr') return ({ children }: import('react').ComponentProps<'tr'>) => <tr>{children}</tr>;
+        return Reflect.get(target, property, receiver);
+      },
+    }),
+  };
+});
 vi.mock('./Photos', async importOriginal => ({
   ...await importOriginal<typeof import('./Photos')>(),
   usePhotoUrls: mocks.usePhotoUrls,
@@ -82,7 +94,7 @@ beforeEach(() => {
   storage.getItem.mockClear();
   storage.setItem.mockClear();
   mocks.usePhotoUrls.mockReset().mockReturnValue({ urls: new Map() });
-  vi.stubGlobal('window', {});
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal('localStorage', storage);
 });
 afterEach(() => vi.unstubAllGlobals());

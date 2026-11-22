@@ -1,6 +1,18 @@
 import { expect, it, vi } from 'vitest';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
+vi.mock('motion/react', async importOriginal => {
+  const actual = await importOriginal<typeof import('motion/react')>();
+  return {
+    ...actual,
+    motion: new Proxy(actual.motion, {
+      get(target, property, receiver) {
+        if (property === 'article') return ({ children, className }: import('react').ComponentProps<'article'>) => <article className={className}>{children}</article>;
+        return Reflect.get(target, property, receiver);
+      },
+    }),
+  };
+});
 vi.mock('../lib/supabase', () => ({ supabase: null }));
 import { BudgetPanel, ItemDetail } from './Notebook';
 import { ActivityForm } from './ShoppingForms';
