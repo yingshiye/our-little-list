@@ -26,7 +26,7 @@ it('renders partner details with no editing controls or forms', () => {
   for (const tag of ['<input', '<textarea', '<select', '<button', '<form']) expect(html).not.toContain(tag);
   for (const text of ['SALE', 'Warm lining', '2026-11-27', 'CNY 360.00', 'Blue', 'Taobao', '123 Main St', '9–5', 'Chosen', 'Lowest', 'Price may have changed', 'Open product link']) expect(html).toContain(text);
 });
-it('renders owner editing controls and inline deletion entry points', () => { const html = renderDetail(true); for (const text of ['Save item', 'Choose this', 'Edit option', 'Add option', 'Delete item', 'Delete option']) expect(html).toContain(text); });
+it('renders owner editing controls and inline deletion entry points', () => { const html = renderDetail(true); for (const text of ['Save item', 'Chosen ✓', 'Edit', 'Add a store', 'Delete item', 'Remove']) expect(html).toContain(text); });
 it('includes Talk about it for both item owners and partners', () => {
   const people = {
     me: { user_id: 'a', display_name: 'Alice', animal: 'bunny' as const, color: '#E9A6AF' },
@@ -43,10 +43,10 @@ it('includes Talk about it for both item owners and partners', () => {
   }
 });
 it('freshly checked prices have no stale-price label', () => expect(renderDetail(false, [{ ...option, price_checked_at: new Date().toISOString() }])).not.toContain('Price may have changed'));
-it('missing partner budget renders No budget yet', () => expect(renderToString(<BudgetPanel items={[]} options={[]} list={list} />)).toContain('No budget yet'));
+it('missing partner budget renders No budget yet', () => expect(renderToString(<BudgetPanel items={[]} options={[]} list={list} />)).toContain('Set your budget'));
 it('only creator has activity deletion and forwarding is conditional', () => {
   const html = (userId: string, showForwarding: boolean) => renderToString(<ActivityForm userId={userId} list={list} showForwarding={showForwarding} onSaved={async () => {}} />).replace(/<!--.*?-->/g, '');
-  expect(html('a', false)).toContain('Delete activity'); expect(html('b', false)).not.toContain('Delete activity'); expect(html('a', false)).not.toContain('My international forwarding'); expect(html('a', true)).toContain('My international forwarding');
+  expect(html('a', false)).toContain('Delete activity'); expect(html('b', false)).not.toContain('Delete activity'); expect(html('a', false)).not.toContain('Shipping from China'); expect(html('a', true)).toContain('Shipping from China');
 });
 it('paid forwarding and actual spent are visible in summary', () => { const budget = { amount_usd: 600, forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true } as Budget; const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />); expect(html).toContain('$110.00'); expect(html).toContain('Paid'); expect(html).toContain('$490.00'); });
 
@@ -84,7 +84,7 @@ it('renders photo controls once for the owner, in the item photo section', () =>
   expect(html.match(/>Set as main</g)).toHaveLength(1);
   expect(html.match(/aria-label="Delete photo"/g)).toHaveLength(1);
   const optionCard = html.match(/<article class="option-card">.*?<\/article>/)?.[0];
-  expect(optionCard).toContain('Delete option');
+  expect(optionCard).toContain('Remove');
   expect(optionCard).not.toContain('photo-gallery');
 });
 it('lets the partner open the item photo without rendering photo write controls', () => {

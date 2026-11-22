@@ -31,3 +31,5 @@ export const row: Variants = {
   visible: (delay: number) => ({ ...visible, transition: { ...enter, delay } }),
   exit: fadeOut,
 };
+
+export const feedbackLifetime = 3000;

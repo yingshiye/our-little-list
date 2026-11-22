@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type CSSProperties, type ReactNode } from 'react';
 import { LayoutGroup, MotionConfig, motion } from 'motion/react';
 import { NavLink, Route, Routes, Navigate, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -8,10 +8,12 @@ import { Avatar, animals, colors, defaultColors } from './components/Avatar';
 import type { ProfileInput } from './lib/types';
 import { layout } from './motion';
 import { WritingControl } from './components/MotionFeedback';
-const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.';
+import { FocusError, useFeedback } from './components/Feedback';
+import { RouteScroll } from './components/RouteScroll';
+const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Try again.';
 function Logout() {
   const [error, setError] = useState('');
-  return <><button onClick={() => { void signOut().catch(e => setError(message(e))); }}>Log out</button>{error && <p role="alert">{error}</p>}</>;
+  return <><button onClick={() => { void signOut().catch(e => setError(message(e))); }}>Log out</button>{error && <FocusError message={error} />}</>;
 }
 export function Login() {
   const [email, setEmail] = useState(''); const [password, setPassword] = useState('');
@@ -23,22 +25,33 @@ export function Login() {
   return <main className="paper narrow"><p className="eyebrow">a little space for two</p><h1>our little list</h1><p>Welcome back. Your notebook is waiting.</p>
     <form onSubmit={submit}><label htmlFor="email">Email</label><input id="email" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
       <label htmlFor="password">Password</label><input id="password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
-      <button disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>{error && <p role="alert">{error}</p>}</form></main>;
+      <button disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>{error && <FocusError message={error} />}</form></main>;
 }
 export function ProfileSetup() {
   const { state, setProfile } = useAuth(); const navigate = useNavigate();
+  const button = useRef<HTMLButtonElement>(null);
+  const notice = useFeedback();
+  const { state: routeState } = useLocation();
+  useEffect(() => {
+    if (routeState?.profileSaved) {
+      notice.show();
+      button.current?.focus({ preventScroll: true });
+    }
+  }, [routeState]);
   const [input, setInput] = useState<ProfileInput>(state.profile ?? { display_name: '', animal: 'bunny', color: defaultColors.bunny });
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   async function submit(event: FormEvent) {
-    event.preventDefault(); if (!validateProfile(input) || !state.userId) { setError('Please enter a name (1–80 characters).'); return; }
+    event.preventDefault(); if (busy) return; notice.clear(); if (!validateProfile(input) || !state.userId) { setError('Enter a name (1–80 characters).'); return; }
     setBusy(true); setError('');
-    try { setProfile(await saveProfile(state.userId, input)); navigate('/', { replace: true }); } catch (e) { setError(message(e)); } finally { setBusy(false); }
+    try { const profile = await saveProfile(state.userId, input);
+      if (!state.profile) navigate('/profile', { replace: true, state: { profileSaved: true } });
+      setProfile(profile); notice.show(); button.current?.focus({ preventScroll: true }); } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
   return <main className="paper narrow"><h1>{state.profile ? 'Your little portrait' : 'Make yourself at home'}</h1><Avatar {...input} size={100} />
     <form onSubmit={submit}><label htmlFor="name">Your name</label><input id="name" required maxLength={80} autoComplete="nickname" value={input.display_name} onChange={e => setInput({ ...input, display_name: e.target.value })} />
       <fieldset><legend>Choose an animal</legend><div className="choices">{animals.map(animal => <button type="button" key={animal} aria-label={animal} aria-pressed={input.animal === animal} onClick={() => setInput({ ...input, animal, color: defaultColors[animal] })}><Avatar animal={animal} color={defaultColors[animal]} /></button>)}</div></fieldset>
       <fieldset><legend>Your color</legend><div className="choices">{colors.map(color => <button className="swatch" type="button" key={color} aria-label={`Color ${color}`} aria-pressed={input.color === color} onClick={() => setInput({ ...input, color })}><span style={{ backgroundColor: color }}>{input.color === color ? '✓' : ''}</span></button>)}</div></fieldset>
-      <WritingControl busy={busy}><button disabled={busy || !validateProfile(input)} aria-description={busy ? 'Saving…' : undefined}>Save profile</button></WritingControl>{error && <p role="alert">{error}</p>}
+      <WritingControl busy={busy}><button ref={button} aria-disabled={busy} disabled={!validateProfile(input)} aria-description={busy ? 'Saving…' : undefined}>Save profile</button></WritingControl>{notice.feedback}{error && <FocusError message={error} />}
     </form>{state.profile && <button onClick={() => navigate('/')}>Back to notebook</button>}<Logout /></main>;
 }
 function NotebookTab({ to, children }: { to: string; children: ReactNode }) {
@@ -66,8 +79,8 @@ export function AccountGuard() {
   if (state.loading) return <OpeningNotebook />;
   if (state.error) return <main className="paper narrow"><h1>Could not open your notebook</h1><p role="alert">{state.error}</p><button onClick={retry}>Try again</button>{state.userId && <Logout />}</main>;
   if (!state.userId) return <Login />;
-  if (!state.member) return <main className="paper narrow"><h1>This account isn't on the list</h1><p>Please ask the notebook owner to add your account.</p><Logout /></main>;
+  if (!state.member) return <main className="paper narrow"><h1>This account isn't on the list</h1><p>Ask the notebook owner to add your account.</p><Logout /></main>;
   if (!state.profile) return <ProfileSetup />;
-  return <Routes><Route path="/profile" element={<ProfileSetup />} /><Route path="*" element={<Home />} /></Routes>;
+  return <Routes><Route path="/profile" element={<><RouteScroll /><ProfileSetup /></>} /><Route path="*" element={<Home />} /></Routes>;
 }
 export default function App() { return <MotionConfig reducedMotion="user"><AuthProvider><AccountGuard /></AuthProvider></MotionConfig>; }

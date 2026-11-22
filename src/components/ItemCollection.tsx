@@ -1,27 +1,29 @@
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { forwardRef, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { filterItems, sortItems, sortKeys, type ItemFilters, type SortDirection, type SortKey } from '../lib/listview';
-import { formatUSD, hasPrice, optionCost } from '../lib/money';
+import { hasPrice, optionCost } from '../lib/money';
 import { readActivity as readStorage, rememberActivity as writeStorage } from '../lib/shopping';
 import { latestFromOthers, reactionSummary, type SocialData } from '../lib/social';
 import type { Item, List, Option, Photo, Profile } from '../lib/types';
 import { card, enter, fadeIn, fadeOut, flip, layout, row, stagger, visible as opaque } from '../motion';
+import { statuses, priorities } from './ItemLabels';
+import { Icon } from './Feedback';
 import { Avatar } from './Avatar';
 import { RollingCount } from './MotionFeedback';
 import type { SocialPeople } from './ItemTalk';
 import { PhotoImage, usePhotoUrls } from './Photos';
+import { ItemPrice } from './ItemPrice';
+import { WishInitial } from './WishInitial';
 
 const sortLabels: Record<SortKey, string> = {
   priority: 'Priority', price: 'Price', name: 'Name', status: 'Status', added: 'Added', updated: 'Last modified',
 };
-const statuses = { want: 'Want', ordered: 'Ordered', arrived: 'Arrived', cancelled: 'Cancelled', returned: 'Returned' } satisfies Record<Item['status'], string>;
-const priorities = { must: 'Must buy', want: 'Want', if_deal: 'If deal' } satisfies Record<Item['priority'], string>;
 const priorityIcons = { must: '★', want: '♡', if_deal: '%' } satisfies Record<Item['priority'], string>;
 
 type Preferences = { view: 'cards' | 'table'; sort: SortKey; direction: SortDirection };
 const defaults: Preferences = { view: 'cards', sort: 'added', direction: 'desc' };
-function readPreferences(key: string): Preferences {
+export function readPreferences(key: string): Preferences {
   const raw = readStorage(key);
   if (!raw) return defaults;
   try {
@@ -32,12 +34,6 @@ function readPreferences(key: string): Preferences {
     // Ignore malformed saved preferences.
   }
   return defaults;
-}
-
-function chosenPrice(chosen: Option | undefined, priceUsd: number | null) {
-  if (!chosen) return 'Not chosen';
-  if (priceUsd === null) return 'No price yet';
-  return formatUSD(priceUsd) + (chosen.currency === 'CNY' ? ` (¥${chosen.price.toFixed(2)} each)` : '');
 }
 
 function toggle<Value>(values: readonly Value[], value: Value) {
@@ -56,6 +52,10 @@ export type DepartingWish = { item: Item; options: Option[]; index: number; phot
 
 type CollectionProps = {
   items: Item[];
+  addedId?: string;
+  onRevealed?: () => void;
+  from?: { pathname: string; key: string };
+  guide?: boolean;
   options: Option[];
   photos: Photo[];
   list: List;
@@ -75,57 +75,8 @@ function notePreview(body: string) {
 function CollectionView({ startVisible, children }: { startVisible: boolean; children: (first: boolean) => ReactNode }) {
   const [first, setFirst] = useState(true);
   const present = useIsPresent();
-  const viewRef = useRef<HTMLDivElement>(null);
   useEffect(() => { setFirst(false); }, []);
-
-  useLayoutEffect(() => {
-    const content = viewRef.current;
-    const stage = content?.parentElement;
-    if (!content || !stage) return;
-
-    if (!present) {
-      // Hold the current height through exit, including an interrupted resize.
-      const height = stage.getBoundingClientRect().height;
-      delete stage.dataset.resizing;
-      stage.style.height = `${height}px`;
-      return;
-    }
-    if (!stage.style.height) return;
-
-    let observer: ResizeObserver | undefined;
-    let transition: Animation | undefined;
-    let active = true;
-    const resizeStage = () => {
-      const height = `${content.getBoundingClientRect().height}px`;
-      if (transition && stage.style.height === height) return;
-      stage.dataset.resizing = '';
-      stage.style.height = height;
-      const animation = stage.getAnimations()[0];
-      transition = animation;
-
-      const restoreNaturalHeight = () => {
-        if (!active || transition !== animation) return;
-        active = false;
-        observer?.disconnect();
-        stage.style.removeProperty('height');
-        delete stage.dataset.resizing;
-      };
-      if (animation) void animation.finished.then(restoreNaturalHeight, restoreNaturalHeight);
-      else restoreNaturalHeight();
-    };
-
-    resizeStage();
-    if (transition && typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(resizeStage);
-      observer.observe(content);
-    }
-    return () => {
-      active = false;
-      observer?.disconnect();
-    };
-  }, [present]);
-
-  return <motion.div ref={viewRef} className="collection-view" inert={!present}
+  return <motion.div className="collection-view" inert={!present}
     initial={startVisible ? false : fadeIn} animate={opaque} exit={fadeOut} transition={enter}>
     {children(first)}
   </motion.div>;
@@ -141,9 +92,14 @@ const WishSlot = forwardRef<HTMLDivElement, { departing: boolean; startVisible: 
   },
 );
 
-export function ItemCollection({ items, options, photos, list, storageKey, emptyMessage, departing, owners, social, people }: CollectionProps) {
+export function ItemCollection({ items, options, photos, list, storageKey, emptyMessage, departing, owners, social, people, addedId, onRevealed, from, guide }: CollectionProps) {
   const [preferences, setPreferences] = useState(() => readPreferences(storageKey));
   const [filters, setFilters] = useState<ItemFilters>({});
+  const [lastAdded, setLastAdded] = useState(addedId);
+  if (lastAdded !== addedId) {
+    setLastAdded(addedId);
+    if (addedId) setFilters({});
+  }
   const { view, sort, direction } = preferences;
   const rows = items.map(item => {
     const itemOptions = options.filter(option => option.item_id === item.id);
@@ -154,7 +110,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
   function displayRow(item: Item, itemOptions: Option[], photo?: Photo) {
     const chosen = itemOptions.find(option => option.id === item.chosen_option_id);
     const priceUsd = chosen && hasPrice(chosen) ? optionCost(chosen, item.quantity, list) : null;
-    return { item, optionCount: itemOptions.length, photo, priceUsd, price: chosenPrice(chosen, priceUsd) };
+    return { item, optionCount: itemOptions.length, photo, priceUsd, price: chosen && priceUsd !== null ? <ItemPrice option={chosen} quantity={item.quantity} priceUsd={priceUsd} list={list} /> : null };
   }
   // Keep the thumbnail paths independent of view, sort and filters.
   const { urls } = usePhotoUrls(rows.flatMap(({ photo }) => photo ? [photo.path_thumb] : []));
@@ -174,6 +130,17 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
     return <div className="item-thumb">
       <PhotoImage key={`${path ?? ''}:${url ?? ''}`} path={path} url={url} name="" width={size} height={height} />
     </div>;
+  }
+
+  function priceLink(item: Item) {
+    return <Link className="price-link" state={{ from }} to={`/items/${item.id}#price`}>Add a price</Link>;
+  }
+  function revealAdded(node: HTMLElement | null, id: string) {
+    if (node && addedId === id && !node.dataset.added) {
+      node.dataset.added = 'true';
+      node.scrollIntoView({ block: 'nearest' });
+      onRevealed?.();
+    }
   }
 
   function ownerBadge(item: Item) {
@@ -207,17 +174,21 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
         <button type="button" aria-pressed={view === 'table'} onClick={() => changePreferences({ view: 'table' })}>Table</button>
       </div>
       <div className="collection-sort">
-        <label>Sort by <select value={sort} onChange={e => {
+        <label><span className="visually-hidden">Sort by</span><select value={sort} onChange={e => {
           const sort = e.target.value as SortKey;
           changePreferences({ sort, direction: sort === 'added' || sort === 'updated' ? 'desc' : 'asc' });
         }}>{sortKeys.map(key => <option key={key} value={key}>{sortLabels[key]}</option>)}</select></label>
-        <button type="button" onClick={() => changePreferences({ direction: direction === 'asc' ? 'desc' : 'asc' })}>
-          {direction === 'asc' ? '↑ Ascending' : '↓ Descending'}
+        <button type="button" className="sort-direction" aria-label={direction === 'asc' ? 'Sort ascending' : 'Sort descending'}
+          aria-pressed={direction === 'asc'} onClick={() => changePreferences({ direction: direction === 'asc' ? 'desc' : 'asc' })}>
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d={direction === 'asc' ? 'M10 16V4M5 9l5-5 5 5' : 'M10 4v12M5 11l5 5 5-5'} />
+          </svg>
         </button>
       </div>
-      <p className="collection-count" role="status">{visibleCount} of {items.length}</p>
     </div>
-    {items.length > 0 && <div className="collection-filters">
+    {items.length > 0 && <details className="filter-disclosure"><summary>
+      Filters <span className="collection-count">{visibleCount} of {items.length}</span>
+    </summary><div className="collection-filters">
       <fieldset><legend>Status</legend>
         {(Object.keys(statuses) as Item['status'][]).map(status => <button type="button" key={status}
           aria-pressed={filters.statuses?.includes(status) ?? false}
@@ -233,7 +204,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
         <button type="button" aria-pressed={filters.ownerId === owners.me.user_id} onClick={() => setFilters({ ...filters, ownerId: owners.me.user_id })}>Me</button>
         <button type="button" disabled={!owners.partner.user_id} aria-pressed={filters.ownerId === owners.partner.user_id} onClick={() => setFilters({ ...filters, ownerId: owners.partner.user_id })}>{owners.partner.display_name}</button>
       </fieldset>}
-    </div>}
+    </div></details>}
     <div className="collection-stage">
       <AnimatePresence mode="wait">
         <CollectionView key={view} startVisible={Boolean(departing)}>{first => view === 'cards' ? (
@@ -242,16 +213,16 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
               {visible.map(({ item, photo, price }, index) => (
                 <WishSlot key={item.id} departing={item.id === departing?.item.id}
                   startVisible={first && Boolean(departing)} delay={first ? stagger(index) : 0}>
-                  <Link className="wish-card" to={`/items/${item.id}`}>
-                    {thumbnail(photo, 400, 300)}
+                  <article className="wish-card" ref={node => revealAdded(node, item.id)} title={item.name}>
+                    {photo ? thumbnail(photo, 400, 300) : <WishInitial id={item.id} name={item.name} />}
                     <div className="wish-card-copy">
-                      <strong>{item.name}</strong>
-                      <span>{price}</span>
-                      <div className="tags"><span className="tag-priority"><span aria-hidden="true">{priorityIcons[item.priority]} </span>{priorities[item.priority]}</span><span className="tag-status">{statuses[item.status]}</span></div>
+                      <strong><Link className="wish-card-link" state={{ from }} to={`/items/${item.id}`}><span>{item.name}</span></Link></strong>
+                      <div className="wish-card-price">{price ?? priceLink(item)}</div>
+                      <div className="tags"><span className="tag-priority"><span aria-hidden="true">{priorityIcons[item.priority]} </span>{priorities[item.priority]}</span>{item.status !== 'want' && <span className="tag-status">{statuses[item.status]}</span>}</div>
                       {ownerBadge(item)}
                       {cardSocial(item.id)}
                     </div>
-                  </Link>
+                  </article>
                 </WishSlot>
               ))}
             </AnimatePresence>
@@ -261,19 +232,19 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
             <table className="item-table">
               <thead><tr>
                 <th scope="col">Photo</th><th scope="col" className="item-name">Name</th><th scope="col">Priority</th>
-                <th scope="col">Options</th><th scope="col">Price</th><th scope="col">Status</th>
+                <th scope="col">Stores</th><th scope="col">Price</th><th scope="col">Status</th>
                 {owners && <th scope="col">Owner</th>}
                 <th scope="col" className="item-note-count">Notes</th>
               </tr></thead>
               <tbody>
                 <AnimatePresence>
                   {visible.map(({ item, photo, price, optionCount }, index) => (
-                    <motion.tr key={item.id} inert={item.id === departing?.item.id} layout="position" transition={{ layout }}
+                    <motion.tr ref={node => revealAdded(node, item.id)} key={item.id} inert={item.id === departing?.item.id} layout="position" transition={{ layout }}
                       variants={row} initial={first && departing ? false : 'initial'} animate="visible" exit="exit"
                       custom={first && visible.length <= 30 ? stagger(index) : 0}>
                       <td>{thumbnail(photo, 48)}</td>
-                      <td className="item-name"><Link to={`/items/${item.id}`}>{item.name}</Link></td>
-                      <td>{priorities[item.priority]}</td><td>{optionCount}</td><td>{price}</td><td>{statuses[item.status]}</td>
+                      <td className="item-name"><Link title={item.name} state={{ from }} to={`/items/${item.id}`}><span>{item.name}</span></Link></td>
+                      <td>{priorities[item.priority]}</td><td>{optionCount}</td><td>{price ?? priceLink(item)}</td><td>{statuses[item.status]}</td>
                       {owners && <td>{ownerBadge(item)}</td>}
                       <td className="item-note-count">{social?.comments.filter(note => note.item_id === item.id).length || ''}</td>
                     </motion.tr>
@@ -285,7 +256,11 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
         )}</CollectionView>
       </AnimatePresence>
     </div>
-    {!items.length ? <div className="collection-empty"><p>{emptyMessage}</p><Link to="/#quick-add">Catch a wish</Link></div> : !visibleCount ? <div>
+    {!items.length ? <div className="collection-empty">{guide ? <ol className="wish-guide">
+      <li><Icon kind="add" /><Link to="/#quick-add">Add a wish</Link></li>
+      <li><Icon kind="store" /><span><strong>Add where to buy</strong> · Save a link and a price.</span></li>
+      <li><Icon kind="talk" /><span><strong>Talk about it</strong> · Leave a note or a reaction.</span></li>
+    </ol> : <p>{emptyMessage}</p>}</div> : !visibleCount ? <div>
       <p>No wishes match these filters.</p>
       <button type="button" onClick={() => setFilters({})}>Clear filters</button>
     </div> : null}

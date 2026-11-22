@@ -81,3 +81,12 @@
 - 教训：jsdom 测不了动画；用浏览器里逐帧采样 opacity 和高度（requestAnimationFrame）来验收动效，比看截图可靠。
 - 未验证：表情弹起和数字翻动（会写真实数据，没点）、多张卡片筛选/排序时的滑动补位（数据只有 1 张）、骨架屏（没复现慢加载）、减少动态效果、iPhone 真机触屏和震动。空状态文案草稿「No wishes yet. Catch one in Quick add.」待用户确认，界面暂沿用原句。
 - 遗留：主 JS 包 711 kB（gzip 216 kB），超 500 kB 告警，黑五后考虑拆包。
+
+## 里程碑 8–9：第一次打开就会用 + 小修（2026-11-22）
+- 起因：Claude 以真实用户的习惯录入 4 件商品（美元带链接、人民币、只有链接、超长名字）再删除，写了 UX-WALKTHROUGH.md。用户反馈预算卡片选项太多、希望「每个人拿到手的那一刻就会用」。
+- 08（Codex，gpt-6.2-astra + medium，一轮完成）：预算卡片改成「$X left of $Y + 进度条 + Spent · Planned + 折叠 Details」，缺价/未选店铺只在非 0 时提示；首页第一屏是清单（Add a wish 折叠、活动切换收进 Change）；每个保存动作有反馈（Added / Saved / Note sent / Deleted）且焦点不丢；详情页回顶部、返回恢复位置；状态显示名 want→To buy 且卡片默认不显示；列表骨架屏；价格标 incl. tax、人民币原价在前；Option→Store。测试断言只改文案，逐条列出。
+- Claude 验收（375px 浅深色）：全部生效；找到 8 条新的不舒服点（工具栏挤占首屏、选中态双层边框、详情页先编辑后看价格、展开表单不聚焦、Add a price 位置、表单状态不记忆、删除无 Undo、占位块单调）。
+- 09（Codex，gpt-6.2-sol + medium，一轮完成）：修上述 8 条，其中 Undo 有意不做（真删 + 级联，延迟删除会在关页时丢删除、两人看到不一致；改为加关闭按钮和醒目提示，二次确认保留）。
+- 验收：首页首屏第一张卡片完整可见；点击后无残留聚焦环；详情页先概览再店铺，Edit details 默认折叠；展开表单聚焦名字框；Add a price 跳价格输入框并聚焦；表单展开状态返回后保持；删除提示可关闭；占位块 6 种。测试数据全部删除，预算回到 $778.00 left。
+- 流程教训：① 每次下发 Codex 前问 model 和 effort 已写进 CLAUDE.md（codex 工具无 effort 参数，effort 靠 ~/.codex/config.toml 的 profile，目前没有 profile，只能用默认 medium）。② 用户要求 commit/PR 不写 Co-Authored-By，已用 filter-branch 去掉 7 个已推送 commit 的该行并 --force-with-lease 推送（SHA 全变，内容不变）。③ 浏览器里 ref 点击偶尔点到过期元素；动效和滚动用 JS 采样验证更可靠。
+- 未验证：骨架屏（本地加载太快）、读屏播报、减少动态效果、iPhone 真机触屏和震动、深色模式下新占位块的观感。空状态文案草稿待用户确认。

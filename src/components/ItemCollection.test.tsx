@@ -81,7 +81,7 @@ function find<Props>(tree: ReactNode, type: string, predicate: (props: Props) =>
 }
 
 function press(tree: ReactNode, label: string) {
-  find<{ children: ReactNode; onClick: () => void }>(tree, 'button', props => props.children === label)!.onClick();
+  find<{ children: ReactNode; 'aria-label'?: string; onClick: () => void }>(tree, 'button', props => (props['aria-label'] ?? props.children) === label)!.onClick();
 }
 
 function selectSort(tree: ReactNode, value: string) {
@@ -103,7 +103,7 @@ it('stores view and sort settings for this page and restores them on remount', (
   press(render(), 'Table');
   expect(storage.setItem).toHaveBeenLastCalledWith('mine', '{"view":"table","sort":"added","direction":"desc"}');
   selectSort(render(), 'name');
-  press(render(), '↑ Ascending');
+  press(render(), 'Sort ascending');
   expect(storage.setItem).toHaveBeenLastCalledWith('mine', '{"view":"table","sort":"name","direction":"desc"}');
 
   hooks.state.length = 0;
@@ -172,9 +172,10 @@ it('omits owners on Mine cards and table rows', () => {
 });
 
 it('renders other people’s cards as detail links without edit controls', () => {
-  const cards = html(render({ owners })).match(/<a class="wish-card"[^>]*href="\/items\/coat".*?<\/a>/);
-  expect(cards?.[0]).toContain('Winter coat');
-  expect(cards?.[0]).not.toMatch(/<button|<input|<form|<select|<textarea/);
+  const card = html(render({ owners })).match(/<article class="wish-card"[^>]*>.*?<\/article>/g)
+    ?.find(article => /<a class="wish-card-link"[^>]*href="\/items\/coat"/.test(article));
+  expect(card).toContain('Winter coat');
+  expect(card).not.toMatch(/<button|<input|<form|<select|<textarea/);
 });
 
 it('uses thumbnail paths, picks the main photo first, and keeps paths stable across filtering and sorting', () => {
@@ -215,12 +216,12 @@ it('shares the same chosen-price text across views and sorts by USD cost includi
   for (const view of ['Cards', 'Table']) {
     press(collection(), view);
     const markup = html(collection());
-    expect(markup).toContain('$14.00 (¥98.00 each)');
+    expect(markup).toContain('¥98.00 ≈ $14.00');
     expect(markup).toContain('$16.00');
-    expect(markup).toContain('No price yet');
-    expect(markup).toContain('Not chosen');
+    expect(markup).toContain('Add a price');
+    expect(markup).toMatch(/<a class="price-link" href="\/items\/bag#price"[^>]*>Add a price<\/a>/);
     expect(markup.indexOf('Winter coat')).toBeLessThan(markup.indexOf('Desk lamp'));
-    expect(markup.indexOf('Desk lamp')).toBeLessThan(markup.indexOf('No price yet'));
+    expect(markup.indexOf('Desk lamp')).toBeLessThan(markup.indexOf('Add a price'));
   }
 });
 

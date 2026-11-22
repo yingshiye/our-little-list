@@ -4,6 +4,7 @@ import { enter, fadeOut, layout, liftIn, settled } from '../motion';
 import { RollingCount, WritingControl } from './MotionFeedback';
 import { addComment, commentLength, commentLimit, deleteComment, loadSocial, reactionSummary, setReaction, sortComments, type SocialData } from '../lib/social';
 import type { Profile, Reaction } from '../lib/types';
+import { FocusError, useFeedback } from './Feedback';
 import { Avatar, defaultColors } from './Avatar';
 import { ConfirmDelete, Field, useWrite } from './ShoppingForms';
 
@@ -21,7 +22,7 @@ function NoteRow({ ref, children }: { ref?: Ref<HTMLLIElement>; children: ReactN
     exit={fadeOut} transition={{ ...enter, layout }}>{children}</motion.li>;
 }
 
-export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeople }) {
+export function ItemTalk({ itemId, people, onDeleted }: { onDeleted?: (name: string) => void; itemId: string; people: SocialPeople }) {
   const myId = people.me.user_id;
   const [data, setData] = useState<SocialData | null>(null);
   const [loadError, setLoadError] = useState('');
@@ -30,9 +31,11 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
   const [sending, setSending] = useState(false);
   const [popping, setPopping] = useState<Reaction['emoji'] | null>(null);
   const [sentId, setSentId] = useState<string>();
+  const input = useRef<HTMLTextAreaElement>(null);
   const sentNote = useRef<HTMLLIElement>(null);
   const revision = useRef(0);
   const write = useWrite();
+  const notice = useFeedback();
 
   useEffect(() => {
     let active = true;
@@ -86,12 +89,15 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
     event.preventDefault();
     if (!data) return;
     run(async () => {
+      notice.clear();
       setSending(true);
       try {
         const note = await addComment(itemId, myId, draft);
         setData({ ...data, comments: sortComments([...data.comments, note]) });
         setDraft(current => current === draft ? '' : current);
         setSentId(note.id);
+        notice.show('Note sent');
+        input.current?.focus({ preventScroll: true });
       } finally {
         setSending(false);
       }
@@ -138,7 +144,7 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
         </button>;
       })}
     </div>
-    {warning && <p role="alert">{warning}</p>}
+    {warning && <FocusError message={warning} />}
     {loadError && <p role="status">{loadError}</p>}
     {!data && !loadError && <p role="status">Opening notes…</p>}
     {data && comments.length === 0 && <p>No notes yet. Say hi.</p>}
@@ -161,6 +167,7 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
           {mine && <ConfirmDelete label="note" buttonLabel="Delete" busy={write.busy} onDelete={() => {
             run(async () => {
               await deleteComment(note.id);
+              onDeleted?.(note.body);
               setData(current => current && { ...current, comments: current.comments.filter(row => row.id !== note.id) });
             });
           }} />}
@@ -169,15 +176,16 @@ export function ItemTalk({ itemId, people }: { itemId: string; people: SocialPeo
       </AnimatePresence>
     </ul>
     <form onSubmit={send}>
-      <Field label="Write a note"><textarea value={draft} onChange={e => setDraft(e.target.value)}
+      <Field label="Write a note"><textarea ref={input} value={draft} onChange={e => setDraft(e.target.value)}
         onPaste={e => e.stopPropagation()} /></Field>
       <div className="actions">
         <WritingControl busy={sending}><button disabled={!data || write.busy}>Send</button></WritingControl>
+        {notice.feedback}
         {length > 450 && <span className="comment-counter" role="status">
           {length > commentLimit ? `${length - commentLimit} over the limit` : `${commentLimit - length} left`}
         </span>}
       </div>
     </form>
-    {write.error && <p role="alert">{write.error}</p>}
+    {write.error && <FocusError message={write.error} />}
   </section>;
 }

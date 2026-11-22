@@ -165,13 +165,13 @@ it.each(['session', 'account'])('shows the network error and retry when loading 
 it('offers recovery after 10 seconds and removes it when the wishes arrive', async () => {
   let finish!: (data: NotebookData) => void;
   mocks.loadNotebook.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
-  expect(notebookView().html).toContain('Opening your wishes…');
+  expect(notebookView().html).toContain('Loading wishes…');
   await vi.advanceTimersByTimeAsync(9_999);
-  expect(notebookView().html).toContain('Opening your wishes…');
+  expect(notebookView().html).toContain('Loading wishes…');
   await vi.advanceTimersByTimeAsync(1);
   const slow = notebookView();
   expect(slow.html).toContain('This is taking longer than usual.');
-  expect(slow.html).not.toContain('Opening your wishes…');
+  expect(slow.html).not.toContain('Loading wishes…');
   expect(button(slow.tree, 'Try again')).toBeDefined();
   expect(button(slow.tree, 'Log in again')).toBeDefined();
 
@@ -191,7 +191,7 @@ it('starts a new load and ignores the earlier request after trying again', async
   notebookView();
   await vi.advanceTimersByTimeAsync(10_000);
   button(notebookView().tree, 'Try again')!.onClick();
-  expect(notebookView().html).toContain('Opening your wishes…');
+  expect(notebookView().html).toContain('Loading wishes…');
   fail(new Error('Earlier load failed'));
   await flush();
   expect(mocks.loadNotebook).toHaveBeenCalledTimes(2);

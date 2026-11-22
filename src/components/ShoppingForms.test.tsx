@@ -120,12 +120,12 @@ it('confirms successful activity settings saves for three seconds and reports sa
   submit();
   await vi.advanceTimersByTimeAsync(0);
   expect(onSaved).toHaveBeenCalledExactlyOnceWith('activity');
-  expect(renderToStaticMarkup(render())).toContain('Saved ✓');
+  expect(renderToStaticMarkup(render())).toContain('Saved');
   const cleanup = mock.effect?.();
   vi.advanceTimersByTime(2999);
-  expect(renderToStaticMarkup(render())).toContain('Saved ✓');
+  expect(renderToStaticMarkup(render())).toContain('Saved');
   vi.advanceTimersByTime(1);
-  expect(renderToStaticMarkup(render())).not.toContain('Saved ✓');
+  expect(renderToStaticMarkup(render())).not.toContain('Saved');
   cleanup?.();
 
   mock.saveBudget.mockRejectedValueOnce(new Error('Budget unavailable'));
@@ -133,5 +133,5 @@ it('confirms successful activity settings saves for three seconds and reports sa
   await vi.advanceTimersByTimeAsync(0);
   const failed = renderToStaticMarkup(render());
   expect(failed).toContain('Activity details saved, but your budget was not saved: Budget unavailable');
-  expect(failed).not.toContain('Saved ✓');
+  expect(failed).not.toContain('Saved');
 });
