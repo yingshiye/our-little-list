@@ -1,0 +1,24 @@
+import { expect, it, vi } from 'vitest';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router-dom';
+vi.mock('../lib/supabase', () => ({ supabase: null }));
+import { BudgetPanel, ItemDetail } from './Notebook';
+import { ActivityForm } from './ShoppingForms';
+import type { Budget, Item, List, Option } from '../lib/types';
+const list = { id: 'l', name: 'Black Friday', fx_cny_per_usd: 7.2, default_tax_rate: 8, created_by: 'a' } as List;
+const item = { id: 'i', list_id: 'l', owner_id: 'a', name: 'Coat', priority: 'want', quantity: 2, status: 'ordered', chosen_option_id: 'o', coupon_code: 'SALE', deadline: '2026-11-27', notes: 'Warm lining', actual_amount: 360, actual_currency: 'CNY' } as Item;
+const option = { id: 'o', item_id: 'i', variant: 'Blue', store: 'Taobao', price: 720, currency: 'CNY', channel: 'in_person', address: '123 Main St', map_url: 'https://example.com/map', hours_note: '9–5', url: 'https://m.tb.cn/example', tax_rate: null, shipping_amount: 72, shipping_currency: 'CNY', price_checked_at: '2020-01-01T00:00:00Z' } as Option;
+const renderDetail = (owner: boolean, opts = [option]) => renderToString(<MemoryRouter><ItemDetail item={item} list={list} options={opts} owner={owner} refresh={async () => {}} onDeleted={async () => {}} /></MemoryRouter>).replace(/<!--.*?-->/g, '');
+it('renders partner details with no editing controls or forms', () => {
+  const html = renderDetail(false);
+  for (const tag of ['<input', '<textarea', '<select', '<button', '<form']) expect(html).not.toContain(tag);
+  for (const text of ['SALE', 'Warm lining', '2026-11-27', 'CNY 360.00', 'Blue', 'Taobao', '123 Main St', '9–5', 'Chosen', 'Lowest', 'Price may have changed', 'Open product link']) expect(html).toContain(text);
+});
+it('renders owner editing controls and inline deletion entry points', () => { const html = renderDetail(true); for (const text of ['Save item', 'Choose this', 'Edit option', 'Add option', 'Delete item', 'Delete option']) expect(html).toContain(text); });
+it('freshly checked prices have no stale-price label', () => expect(renderDetail(false, [{ ...option, price_checked_at: new Date().toISOString() }])).not.toContain('Price may have changed'));
+it('missing partner budget renders No budget yet', () => expect(renderToString(<BudgetPanel items={[]} options={[]} list={list} />)).toContain('No budget yet'));
+it('only creator has activity deletion and forwarding is conditional', () => {
+  const html = (userId: string, showForwarding: boolean) => renderToString(<ActivityForm userId={userId} list={list} showForwarding={showForwarding} onSaved={async () => {}} />).replace(/<!--.*?-->/g, '');
+  expect(html('a', false)).toContain('Delete activity'); expect(html('b', false)).not.toContain('Delete activity'); expect(html('a', false)).not.toContain('My international forwarding'); expect(html('a', true)).toContain('My international forwarding');
+});
+it('paid forwarding and actual spent are visible in summary', () => { const budget = { amount_usd: 600, forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true } as Budget; const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />); expect(html).toContain('$110.00'); expect(html).toContain('Paid'); expect(html).toContain('$490.00'); });

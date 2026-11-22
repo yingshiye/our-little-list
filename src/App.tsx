@@ -2,6 +2,7 @@ import { useState, type FormEvent, type CSSProperties } from 'react';
 import { NavLink, Route, Routes, Navigate, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { signIn, signOut, saveProfile, validateProfile } from './lib/account';
+import { Notebook } from './components/Notebook';
 import { Avatar, animals, colors, defaultColors } from './components/Avatar';
 import type { ProfileInput } from './lib/types';
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Please try again.';
@@ -41,7 +42,7 @@ function Home() {
   const { state } = useAuth(); const profile = state.profile!; const partner = state.partner?.display_name ?? 'Partner';
   return <div className="notebook" style={{ '--personal': profile.color } as CSSProperties}><header><span className="brand">our little list</span><details className="account"><summary aria-label="Account menu"><Avatar animal={profile.animal} color={profile.color} /></summary><div className="menu"><NavLink to="/profile">Edit profile</NavLink><Logout /></div></details></header>
     <nav aria-label="Notebook pages"><NavLink to="/" end>Mine</NavLink><NavLink to="/partner">{partner}</NavLink><NavLink to="/together">Together</NavLink></nav>
-    <main className="paper"><Routes><Route path="/" element={<><h1>Mine</h1><p>A little room for all your wishes.</p></>} /><Route path="/partner" element={<><h1>{partner}</h1><p>Their wishes will find a home here.</p></>} /><Route path="/together" element={<><h1>Together</h1><p>Our plans, side by side.</p></>} /><Route path="*" element={<Navigate to="/" replace />} /></Routes></main></div>;
+    <main className="paper"><Notebook /></main></div>;
 }
 export function AccountGuard() {
   const { state, retry } = useAuth();
