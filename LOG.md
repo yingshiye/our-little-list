@@ -90,3 +90,10 @@
 - 验收：首页首屏第一张卡片完整可见；点击后无残留聚焦环；详情页先概览再店铺，Edit details 默认折叠；展开表单聚焦名字框；Add a price 跳价格输入框并聚焦；表单展开状态返回后保持；删除提示可关闭；占位块 6 种。测试数据全部删除，预算回到 $778.00 left。
 - 流程教训：① 每次下发 Codex 前问 model 和 effort 已写进 CLAUDE.md（codex 工具无 effort 参数，effort 靠 ~/.codex/config.toml 的 profile，目前没有 profile，只能用默认 medium）。② 用户要求 commit/PR 不写 Co-Authored-By，已用 filter-branch 去掉 7 个已推送 commit 的该行并 --force-with-lease 推送（SHA 全变，内容不变）。③ 浏览器里 ref 点击偶尔点到过期元素；动效和滚动用 JS 采样验证更可靠。
 - 未验证：骨架屏（本地加载太快）、读屏播报、减少动态效果、iPhone 真机触屏和震动、深色模式下新占位块的观感。空状态文案草稿待用户确认。
+
+## 里程碑 6 + 10：上线、拆包、弱网容错 + 清理（2026-11-23）
+- 上线：用户在 Vercel 网页端导入 GitHub 仓库并填 `VITE_` 环境变量（Claude 没有 Vercel CLI，也不该动用户账号）。Claude 在浏览器里验证 https://duo-note-nu.vercel.app/ ：375px 下真实数据加载、控制台无报错。教训：第一张截图拍到骨架屏就差点判断「卡住」，先等再判断。
+- 10（Codex，gpt-6.2-sol + medium，一轮完成）：详情页和图片压缩懒加载，vendor 分块；账号/列表/详情/照片/留言的加载失败都能重试；照片上传失败保留文件和草稿并 Retry，替换失败还原原图，断网时提示 offline。278 测试通过（新增 88）。
+- Claude 复核：自己重跑 build 和测试。**Codex 的「入口 764→82 kB」说法属实但会误导**：首屏总 JS 仍约 747 kB（只延后约 22 kB），收益主要是分块缓存和并行下载。真正的大头是 motion 172 kB，LazyMotion 可再省约 100 kB，未做。
+- 未验证：弱网只用 mock 测；真机、慢速网络、live Supabase 未测；页面在断网期间被关闭时，未完成的清理会丢（只存在内存里）。
+- 清理：读完全部 src/（约 6.4k 行）：每个文件都被引用，CSS 无死类名；只删了 motion.ts 里 2 个没用的导出和 2 个被否决的 logo 草稿；`.claude/`（本地设置）加入 .gitignore。更新了 README、PLAN、REQUIREMENTS 的状态。按三个检查点提交，每个检查点都跑过 build + test。
