@@ -63,7 +63,7 @@ function NotebookTab({ to, children }: { to: string; children: ReactNode }) {
 function Home() {
   const { state } = useAuth(); const profile = state.profile!; const partner = state.partner?.display_name ?? 'Partner';
   const personal = useMatch('/partner') ? state.partner?.color ?? defaultColors.bear : profile.color;
-  return <div className="notebook" style={{ '--personal': personal } as CSSProperties}><header><span className="brand">our little list</span><details className="account"><summary aria-label="Account menu"><Avatar animal={profile.animal} color={profile.color} /></summary><div className="menu"><NavLink to="/profile">Edit profile</NavLink><Logout /></div></details></header>
+  return <div className="notebook" style={{ '--personal': personal } as CSSProperties}><header><span className="brand"><img src="/logo.svg" alt="" width="36" height="36" />our little list</span><details className="account"><summary aria-label="Account menu"><Avatar animal={profile.animal} color={profile.color} /></summary><div className="menu"><NavLink to="/profile">Edit profile</NavLink><Logout /></div></details></header>
     <LayoutGroup><nav aria-label="Notebook pages"><NotebookTab to="/">Mine</NotebookTab><NotebookTab to="/partner">{partner}</NotebookTab><NotebookTab to="/together">Together</NotebookTab></nav></LayoutGroup>
     <main className="paper"><Notebook /></main></div>;
 }
