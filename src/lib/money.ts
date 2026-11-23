@@ -9,6 +9,7 @@ export function optionCost(option: Option, quantity: number, rates: Rates) {
 // A price of 0 means "link saved, price not entered yet" (options.price is NOT NULL in the database). Such options never count toward budgets or Lowest.
 export const hasPrice = (option: Option) => option.price > 0;
 export function lowestOptions(options: Option[], quantity: number, rates: Rates): string[] {
+  if (options.length < 2) return [];
   const priced = options.filter(hasPrice);
   const costs = priced.map(o => optionCost(o, quantity, rates));
   const lowest = Math.min(...costs);

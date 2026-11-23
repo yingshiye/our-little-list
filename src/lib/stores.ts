@@ -1,4 +1,4 @@
-import type { Currency } from './types';
+import type { Currency, Option } from './types';
 const stores: [string[], string, Currency][] = [
   [['taobao.com', 'm.tb.cn', 'e.tb.cn'], 'Taobao', 'CNY'], [['tmall.com'], 'Tmall', 'CNY'], [['jd.com'], 'JD', 'CNY'],
   [['amazon.com', 'a.co', 'amzn.to'], 'Amazon', 'USD'],
@@ -11,13 +11,76 @@ export function extractShare(text: string) {
   const before = match ? text.slice(0, match.index).replace(/【(淘宝|天猫|京东|拼多多)】/g, ' ').replace(/[【】]/g, ' ').replace(/\s+/g, ' ').trim() : '';
   return { url: match ? match[0].replace(/[，。；！、）)\],;!?]+$/u, '') : '', name: match ? (quoted || before) : '' };
 }
+function httpUrl(value: string | null) {
+  try { const url = new URL(value ?? ''); return ['https:', 'http:'].includes(url.protocol) ? url : undefined; } catch { return undefined; }
+}
 export function safeUrl(value: string | null): string | undefined {
-  try { const url = new URL(value ?? ''); return ['https:', 'http:'].includes(url.protocol) ? url.href : undefined; } catch { return undefined; }
+  return httpUrl(value)?.href;
+}
+function storeDomain(value: string | null) {
+  return httpUrl(value)?.hostname.replace(/^www\./, '') ?? '';
 }
 export function detectStore(value: string): { store: string; currency: Currency } {
-  try {
-    const host = new URL(value).hostname.toLowerCase().replace(/^www\./, '');
-    const found = stores.find(([domains]) => domains.some(domain => host === domain || host.endsWith(`.${domain}`)));
-    return { store: found?.[1] ?? host, currency: found?.[2] ?? 'USD' };
-  } catch { return { store: '', currency: 'USD' }; }
+  const host = storeDomain(value);
+  const found = stores.find(([domains]) => domains.some(domain => host === domain || host.endsWith(`.${domain}`)));
+  return { store: found?.[1] ?? host, currency: found?.[2] ?? 'USD' };
+}
+
+export function storeTitle({ store, url }: Pick<Option, 'store' | 'url'>) {
+  return store?.trim() || storeDomain(url) || 'Store';
+}
+
+function storeKey(store: string | null) {
+  return store?.trim().toLowerCase() ?? '';
+}
+
+export function storeNames(options: readonly Option[]) {
+  const names = new Map<string, string>();
+  for (const { store } of options) {
+    const name = store?.trim();
+    if (name && !names.has(storeKey(name))) names.set(storeKey(name), name);
+  }
+  return [...names.values()].sort((a, b) => a.localeCompare(b));
+}
+
+export function latestStoreOption(options: readonly Option[], matches: (option: Option) => boolean) {
+  return options.reduce<Option | undefined>((latest, option) => {
+    if (matches(option) && (!latest || Date.parse(option.created_at) >= Date.parse(latest.created_at))) return option;
+    return latest;
+  }, undefined);
+}
+
+type StoreDefaults = Pick<Option, 'address' | 'map_url' | 'hours_note' | 'tax_rate' | 'shipping_amount' | 'shipping_currency'> & {
+  channel: Option['channel'] | null;
+};
+
+export function prefillStore<T extends StoreDefaults>(draft: T, name: string, options: readonly Option[]): Omit<T, keyof StoreDefaults> & StoreDefaults {
+  const key = storeKey(name);
+  if (!key) return draft;
+  const previous = latestStoreOption(options, option => storeKey(option.store) === key);
+  if (!previous) return draft;
+  return {
+    ...draft,
+    address: draft.address?.trim() ? draft.address : previous.address,
+    map_url: draft.map_url?.trim() ? draft.map_url : previous.map_url,
+    hours_note: draft.hours_note?.trim() ? draft.hours_note : previous.hours_note,
+    channel: draft.channel ?? previous.channel,
+    tax_rate: draft.tax_rate ?? previous.tax_rate,
+    shipping_amount: draft.shipping_amount ?? previous.shipping_amount,
+    shipping_currency: draft.shipping_currency ?? previous.shipping_currency,
+  };
+}
+
+export function formatStoreShipping(amount: number, currency: Currency | null) {
+  return `${currency === 'CNY' ? '¥' : '$'}${amount.toFixed(2)}`;
+}
+
+export function relativeTime(timestamp: string, now = Date.now()) {
+  const minutes = Math.floor((now - Date.parse(timestamp)) / 60_000);
+  if (!Number.isFinite(minutes) || minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} ${hours === 1 ? 'hour' : 'hours'} ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
 }

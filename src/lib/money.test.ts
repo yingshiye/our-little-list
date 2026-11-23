@@ -22,6 +22,9 @@ describe('F examples', () => {
   it('例 9: unchosen is counted and contributes no estimate', () => { const s = budgetSummary([item({ chosen_option_id: null })], [option()], budget(), rates); expect(s.unchosen).toBe(1); expect(s.expected).toBe(0); });
   it('例 10: if_deal stays outside main remaining', () => { expect(summary().remaining).toBe(200); expect(summary().ifDeal).toBe(95); });
   it('例 11: Lowest selects 85.5 rather than 90', () => expect(lowestOptions([option({ id: 'a', price: 90, tax_rate: 0, shipping_amount: 0 }), option({ id: 'b', price: 85.5, tax_rate: 0, shipping_amount: 0 })], 1, rates)).toEqual(['b']));
+  it('does not select a Lowest option when there is no comparison', () => {
+    expect(lowestOptions([], 1, rates)).toEqual([]);
+    expect(lowestOptions([option()], 1, rates)).toEqual([]);  });
   it('例 12: unpaid CNY forwarding adds 50 to expected', () => { const s = summary({ forwarding_amount: 360, forwarding_currency: 'CNY' }, true); expect(s.expected).toBe(450); expect(s.remaining).toBe(150); });
   it('例 13: paid forwarding adds 60 to spent', () => { const s = summary({ forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true }, true); expect(s.spent).toBe(60); expect(s.expected).toBe(400); expect(s.remaining).toBe(140); });
   it('例 14: unpaid forwarding ignored for all USD options', () => expect(summary({ forwarding_amount: 360, forwarding_currency: 'CNY' }).remaining).toBe(200));

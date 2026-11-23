@@ -1,7 +1,7 @@
 import { Children, isValidElement, type FormEvent, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { List } from '../lib/types';
+import type { Item, List } from '../lib/types';
 
 const mock = vi.hoisted(() => ({
   state: [] as unknown[],
@@ -11,6 +11,7 @@ const mock = vi.hoisted(() => ({
   upload: vi.fn(),
   insert: vi.fn(),
   remove: vi.fn(),
+  saveItem: vi.fn(),
   saveList: vi.fn(),
   saveBudget: vi.fn(),
   effect: undefined as (() => void | (() => void)) | undefined,
@@ -21,9 +22,12 @@ vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useState(initial: unknown) {
     const slot = mock.stateIndex++;
-    if (!(slot in mock.state)) mock.state[slot] = initial;
-    return [mock.state[slot], (value: unknown) => { mock.state[slot] = value; }];
+    if (!(slot in mock.state)) mock.state[slot] = typeof initial === 'function' ? initial() : initial;
+    return [mock.state[slot], (value: unknown) => {
+      mock.state[slot] = typeof value === 'function' ? value(mock.state[slot]) : value;
+    }];
   },
+  useId: () => 'test-field',
   useRef(initial: unknown) {
     const slot = mock.refIndex++;
     return mock.refs[slot] ??= { current: initial };
@@ -36,11 +40,12 @@ vi.mock('../lib/photos', () => ({ uploadPhoto: mock.upload }));
 vi.mock('../lib/account', () => ({ client: () => ({ from: () => ({ insert: mock.insert, delete: mock.remove }) }) }));
 vi.mock('../lib/shopping', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/shopping')>(),
+  saveItem: mock.saveItem,
   saveList: mock.saveList,
   saveBudget: mock.saveBudget,
 }));
 
-import { ActivityForm, QuickAdd } from './ShoppingForms';
+import { ActivityForm, ItemForm, QuickAdd } from './ShoppingForms';
 
 function find<P>(tree: ReactNode, type: string, matches: (props: P) => boolean = () => true): P | undefined {
   for (const child of Children.toArray(tree)) {
@@ -134,4 +139,45 @@ it('confirms successful activity settings saves for three seconds and reports sa
   const failed = renderToStaticMarkup(render());
   expect(failed).toContain('Activity details saved, but your budget was not saved: Budget unavailable');
   expect(failed).not.toContain('Saved');
+});
+
+it('lets quantity be stepped or typed and leaves saved coupon and deadline out of the item update', async () => {
+  const item: Item = {
+    id: 'coat', list_id: 'activity', owner_id: 'owner', name: 'Coat', priority: 'must', quantity: 1,
+    coupon_code: 'KEEP', deadline: '2026-11-27', status: 'want', notes: null, actual_amount: null,
+    actual_currency: null, chosen_option_id: null, main_photo_id: null, created_at: '', updated_at: '',
+  };
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const render = () => {
+    mock.stateIndex = mock.refIndex = 0;
+    return ItemForm({ item, refresh });
+  };
+  const quantity = () => find<{ name: string; value: string; onChange: (event: { target: { value: string } }) => void }>(
+    render(), 'input', props => props.name === 'quantity',
+  )!;
+  function press(label: string) {
+    find<{ 'aria-label': string; onClick: () => void }>(render(), 'button', props => props['aria-label'] === label)!.onClick();
+  }
+  const html = renderToStaticMarkup(render());
+  expect(html.match(/type="radio"/g)).toHaveLength(8);
+  expect(html).toContain('<legend>Priority</legend>');
+  expect(html).toContain('<legend>Status</legend>');
+  expect(html).not.toContain('Coupon code');
+  expect(html).not.toContain('Deadline');
+
+  press('Decrease quantity');
+  expect(quantity().value).toBe('1');
+  press('Increase quantity');
+  expect(quantity().value).toBe('2');
+  quantity().onChange({ target: { value: '5' } });
+  const fields = new FormData();
+  fields.set('name', 'Coat');
+  fields.set('quantity', quantity().value);
+  vi.stubGlobal('FormData', vi.fn(function () { return fields; }));
+  const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!;
+  onSubmit({ preventDefault: vi.fn(), currentTarget: { querySelector: vi.fn() } } as unknown as FormEvent);
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith(item.id, {
+    name: 'Coat', priority: 'must', quantity: 5, status: 'want', notes: null, actual_amount: null, actual_currency: null,
+  });
 });

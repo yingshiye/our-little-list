@@ -264,7 +264,7 @@ it('shows all note counts in the table, blanks the zero counts and omits reactio
   const collection = () => render({ social, people: owners });
   press(collection(), 'Table');
   const table = html(collection());
-  expect(table).toContain('<th scope="col" class="item-note-count">Notes</th>');
+  expect(table).toContain('<th scope="col" class="item-note-count" aria-label="Comments"><span aria-hidden="true">💬</span></th>');
   expect(table).toContain('<td class="item-note-count">2</td>');
   expect(table).toContain('<td class="item-note-count"></td>');
   expect(table).not.toContain('table note');

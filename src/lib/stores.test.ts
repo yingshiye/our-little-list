@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { detectStore, extractShare, safeUrl } from './stores';
+import { detectStore, extractShare, latestStoreOption, prefillStore, relativeTime, safeUrl, storeNames, storeTitle } from './stores';
+import type { Option } from './types';
 it.each([
   ['https://item.taobao.com/a', 'Taobao', 'CNY'], ['https://m.tb.cn/a', 'Taobao', 'CNY'], ['https://e.tb.cn/a', 'Taobao', 'CNY'], ['https://detail.tmall.com/a', 'Tmall', 'CNY'], ['https://item.jd.com/a', 'JD', 'CNY'],
   ...['amazon.com', 'a.co', 'amzn.to'].map(d => [`https://${d}/a`, 'Amazon', 'USD']),
@@ -15,3 +16,51 @@ it('handles the real Taobao share format: label before the link, product name af
 it('does not use a bare platform label as the name', () => { expect(extractShare('【天猫】https://m.tb.cn/h.xyz').name).toBe(''); });
 it('handles punctuation, whitespace, and text without a link', () => { expect(extractShare('  【商品】  好物\n https://a.co/test。')).toEqual({ name: '商品 好物', url: 'https://a.co/test' }); expect(extractShare('no link').url).toBe(''); });
 it('rejects executable links', () => { expect(safeUrl('javascript:alert(1)')).toBeUndefined(); });
+
+it('uses the saved store name, then the bare hostname, then the default title', () => {
+  const url = 'https://www.amazon.com:443/item?id=1';
+  expect(storeTitle({ store: ' Amazon ', url })).toBe('Amazon');
+  expect(storeTitle({ store: ' ', url })).toBe('amazon.com');
+  expect(storeTitle({ store: null, url: null })).toBe('Store');
+  expect(storeTitle({ store: null, url: 'javascript:alert(1)' })).toBe('Store');
+});
+
+const old: Option = {
+  id: 'old', item_id: 'item', store: 'Target', created_at: '2026-11-01T10:00:00Z', price_checked_at: '2026-11-25T00:00:00Z',
+  price: 12, variant: 'Blue', url: null, currency: 'USD', channel: 'online', address: 'Old address',
+  map_url: 'https://example.com/old', hours_note: '9–4', tax_rate: 9, shipping_amount: 5, shipping_currency: 'USD',
+};
+const recent: Option = {
+  ...old, id: 'recent', store: ' target ', created_at: '2026-11-21T10:00:00Z', channel: 'in_person', address: 'New address',
+  map_url: 'https://example.com/new', hours_note: '9–5', tax_rate: 11, shipping_amount: 6, shipping_currency: 'CNY',
+};
+const other = { ...recent, id: 'other', store: 'Uniqlo', created_at: '2026-11-22T10:00:00Z', tax_rate: null };
+const history = [recent, other, old];
+const empty = { channel: null, address: null, map_url: null, hours_note: null, tax_rate: null, shipping_amount: null, shipping_currency: null };
+
+it('suggests distinct named stores and prefills from the newest matching option by creation time', () => {
+  expect(storeNames([old, recent, other, { ...other, store: null }])).toEqual(['Target', 'Uniqlo']);
+  expect(prefillStore(empty, ' TARGET ', history)).toEqual({
+    channel: 'in_person', address: 'New address', map_url: 'https://example.com/new', hours_note: '9–5',
+    tax_rate: 11, shipping_amount: 6, shipping_currency: 'CNY',
+  });
+  expect(prefillStore(empty, 'Tar', history)).toBe(empty);
+  expect(latestStoreOption(history, option => option.tax_rate != null)).toBe(recent);
+  expect(latestStoreOption(history, option => option.shipping_amount != null)).toBe(other);
+});
+
+it('fills only empty store fields and preserves explicit zeroes and selections', () => {
+  const draft = { ...empty, channel: 'online' as const, address: 'My address', hours_note: ' ', tax_rate: 0, shipping_amount: 0, shipping_currency: 'USD' as const };
+  expect(prefillStore(draft, 'Target', history)).toEqual({
+    ...draft, map_url: 'https://example.com/new', hours_note: '9–5',
+  });
+  expect(prefillStore(empty, 'Target', [{ ...recent, address: null }, old]).address).toBeNull();
+});
+
+it.each([
+  [0, 'just now'], [59, 'just now'], [60, '1 min ago'], [300, '5 min ago'], [3600, '1 hour ago'],
+  [7200, '2 hours ago'], [86400, '1 day ago'], [259200, '3 days ago'], [-60, 'just now'],
+] as const)('formats a price checked %d seconds ago as %s', (seconds, expected) => {
+  const timestamp = '2026-11-22T02:31:50Z';
+  expect(relativeTime(timestamp, Date.parse(timestamp) + seconds * 1000)).toBe(expected);
+});

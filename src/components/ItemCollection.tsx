@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { forwardRef, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'motion/react';
 import { Link } from 'react-router-dom';
 import { filterItems, sortItems, sortKeys, type ItemFilters, type SortDirection, type SortKey } from '../lib/listview';
@@ -44,7 +44,7 @@ type CollectionOwner = Pick<Profile, 'user_id' | 'display_name' | 'animal' | 'co
 function OwnerBadge({ owner }: { owner: CollectionOwner }) {
   return <span className="item-owner" style={{ '--personal': owner.color } as CSSProperties}>
     <span aria-hidden="true"><Avatar animal={owner.animal} color={owner.color} size={24} /></span>
-    <span>{owner.display_name}</span>
+    <span className="item-owner-name">{owner.display_name}</span>
   </span>;
 }
 
@@ -80,6 +80,26 @@ function CollectionView({ startVisible, children }: { startVisible: boolean; chi
     initial={startVisible ? false : fadeIn} animate={opaque} exit={fadeOut} transition={enter}>
     {children(first)}
   </motion.div>;
+}
+
+function TableScroll({ hidden, children }: { hidden: boolean; children: ReactNode }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const [canScroll, setCanScroll] = useState(false);
+  useEffect(() => {
+    const scroller = viewport.current;
+    const table = scroller?.querySelector('table');
+    if (!scroller || !table) return;
+    const measure = () => setCanScroll(scroller.scrollWidth > scroller.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    observer.observe(table);
+    return () => observer.disconnect();
+  }, []);
+  return <div hidden={hidden}>
+    {canScroll && <p className="table-scroll-hint hint">Scroll sideways for more</p>}
+    <div ref={viewport} className="item-table-scroll" role="region" aria-label="Wishes table" tabIndex={0}>{children}</div>
+  </div>;
 }
 
 const WishSlot = forwardRef<HTMLDivElement, { departing: boolean; startVisible: boolean; delay: number; children: ReactNode }>(
@@ -228,23 +248,26 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
             </AnimatePresence>
           </div>
         ) : (
-          <div hidden={!visible.length} className="item-table-scroll" role="region" aria-label="Wishes table" tabIndex={0}>
+          <TableScroll hidden={!visible.length}>
             <table className="item-table">
               <thead><tr>
                 <th scope="col">Photo</th><th scope="col" className="item-name">Name</th><th scope="col">Priority</th>
-                <th scope="col">Stores</th><th scope="col">Price</th><th scope="col">Status</th>
+                <th scope="col" className="item-store-count">Stores</th><th scope="col">Price</th><th scope="col">Status</th>
                 {owners && <th scope="col">Owner</th>}
-                <th scope="col" className="item-note-count">Notes</th>
+                <th scope="col" className="item-note-count" aria-label="Comments"><span aria-hidden="true">💬</span></th>
               </tr></thead>
               <tbody>
                 <AnimatePresence>
                   {visible.map(({ item, photo, price, optionCount }, index) => (
                     <motion.tr ref={node => revealAdded(node, item.id)} key={item.id} inert={item.id === departing?.item.id} layout="position" transition={{ layout }}
                       variants={row} initial={first && departing ? false : 'initial'} animate="visible" exit="exit"
-                      custom={first && visible.length <= 30 ? stagger(index) : 0}>
+                      custom={first && visible.length <= 30 ? stagger(index) : 0} onClick={event => {
+                        if (!(event.target instanceof Element) || event.target.closest('a') || window.getSelection()?.type === 'Range') return;
+                        event.currentTarget.querySelector('.item-name a')?.dispatchEvent(new MouseEvent('click', event.nativeEvent));
+                      }}>
                       <td>{thumbnail(photo, 48)}</td>
                       <td className="item-name"><Link title={item.name} state={{ from }} to={`/items/${item.id}`}><span>{item.name}</span></Link></td>
-                      <td>{priorities[item.priority]}</td><td>{optionCount}</td><td>{price ?? priceLink(item)}</td><td>{statuses[item.status]}</td>
+                      <td>{priorities[item.priority]}</td><td className="item-store-count">{optionCount}</td><td>{price ?? priceLink(item)}</td><td>{statuses[item.status]}</td>
                       {owners && <td>{ownerBadge(item)}</td>}
                       <td className="item-note-count">{social?.comments.filter(note => note.item_id === item.id).length || ''}</td>
                     </motion.tr>
@@ -252,7 +275,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
                 </AnimatePresence>
               </tbody>
             </table>
-          </div>
+          </TableScroll>
         )}</CollectionView>
       </AnimatePresence>
     </div>

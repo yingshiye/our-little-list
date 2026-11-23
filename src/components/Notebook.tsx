@@ -9,7 +9,7 @@ import { budgetSummary, formatUSD, hasCnyItems, hasPrice, lowestOptions, optionC
 import { deletePhoto, setMainPhoto, uploadPhoto } from '../lib/photos';
 import { deleteItem, deleteOption, errorMessage, loadNotebook, readActivity, rememberActivity, saveItem, type NotebookData } from '../lib/shopping';
 import { loadSocial, type SocialData } from '../lib/social';
-import { safeUrl } from '../lib/stores';
+import { formatStoreShipping, relativeTime, safeUrl, storeTitle } from '../lib/stores';
 import { enter, liftIn, pageIn, settled, stagger } from '../motion';
 import { Avatar, defaultColors } from './Avatar';
 import { priorities, statuses } from './ItemLabels';
@@ -84,7 +84,7 @@ export function BudgetPanel({ items, options, budget, list, person, readOnly = f
     <Disclosure summary={() => 'Details'}><dl className="summary-grid">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></Disclosure>
   </section>;
 }
-export function ItemDetail({ item, list, options, photos = [], owner, refresh, onDeleted, people }: { item: Item; list: List; options: Option[]; photos?: Photo[]; owner: boolean; refresh: () => Promise<void>; onDeleted: () => Promise<void>; people?: SocialPeople }) {
+export function ItemDetail({ item, list, options, storeHistory = options, photos = [], owner, refresh, onDeleted, people }: { item: Item; list: List; options: Option[]; storeHistory?: readonly Option[]; photos?: Photo[]; owner: boolean; refresh: () => Promise<void>; onDeleted: () => Promise<void>; people?: SocialPeople }) {
   const location = useLocation();
   const deletion = useDeletionNotice();
   const chosen = options.find(option => option.id === item.chosen_option_id);
@@ -154,10 +154,9 @@ export function ItemDetail({ item, list, options, photos = [], owner, refresh, o
       <div className="overview-price">{chosen && hasPrice(chosen)
         ? <ItemPrice option={chosen} quantity={item.quantity} priceUsd={optionCost(chosen, item.quantity, list)} list={list} />
         : owner ? <Link to="#price" state={location.state}>Add a price</Link> : 'Price not entered'}</div>
-      {chosen ? <a href="#where-to-buy"><Icon kind="store" />{chosen.store || chosen.variant || 'Chosen store'}</a>
+      {chosen ? <a href="#where-to-buy"><Icon kind="store" />{storeTitle(chosen)}</a>
         : <a href="#where-to-buy"><Icon kind="store" />No store picked <span aria-hidden="true">↓</span></a>}
       <div className="tags"><span>{priorities[item.priority]}</span><span className="tag-status">{statuses[item.status]}</span></div>
-      {item.deadline && <p>Deadline <time dateTime={item.deadline}>{item.deadline}</time></p>}
       {item.notes && <p className="overview-notes">{item.notes}</p>}
     </section>
     <motion.section aria-label="Photos" initial={liftIn} animate={settled} transition={enter}><h2>Photos</h2>
@@ -167,30 +166,53 @@ export function ItemDetail({ item, list, options, photos = [], owner, refresh, o
       {photoErrors.length > 0 && <ul className="photo-errors" role="alert" tabIndex={-1} ref={photoAlert}>{photoErrors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
     </motion.section>
     <h2 id="where-to-buy" tabIndex={-1}>Where to buy</h2>{!options.length && <p>No stores yet.</p>}
-    {options.map((option, index) => <motion.article className="option-card" key={option.id}
-      initial={index < 4 ? liftIn : false} animate={settled} transition={{ ...enter, delay: stagger(index + 1, 6) }}><h3>{[option.variant, option.store].filter(Boolean).join(' · ') || 'Store'}</h3><div className="tags">{!owner && item.chosen_option_id === option.id && <span>Chosen</span>}{lowest.includes(option.id) && <span>Lowest</span>}</div>{hasPrice(option) ? <p>{option.currency === 'CNY' ? '¥' : '$'}{option.price.toFixed(2)} · {formatUSD(optionCost(option, item.quantity, list))} total for {item.quantity}</p> : <p className="tag">Add a price to include this store in your budget.</p>}<p>{option.channel === 'online' ? 'Online' : 'In person'}{option.channel === 'in_person' && <><br />{option.address || 'Address not entered'}<br />{option.hours_note}</>}</p>
-      <p>Tax: {option.currency === 'CNY' ? 'Not applied (CNY)' : `${option.tax_rate ?? list.default_tax_rate}%`}; store shipping: {option.shipping_currency ?? 'USD'} {(option.shipping_amount ?? 0).toFixed(2)} per order</p>
-      {safeUrl(option.url) && <p><a href={safeUrl(option.url)} target="_blank" rel="noopener noreferrer">Open product link ↗</a></p>}{option.channel === 'in_person' && safeUrl(option.map_url) && <p><a href={safeUrl(option.map_url)} target="_blank" rel="noopener noreferrer">Open map ↗</a></p>}
-      <p className="hint">Price checked: {new Date(option.price_checked_at).toLocaleString()}</p>{Date.now() - Date.parse(option.price_checked_at) > 2 * 86400000 && <p className="tag">Price may have changed</p>}
-      {owner && <><div className="actions">{item.chosen_option_id === option.id ? <strong>Chosen ✓</strong> : <button disabled={w.busy} onClick={() => { void w.run(async () => { await saveItem(item.id, { chosen_option_id: option.id }); await refresh(); }); }}>Choose this</button>}
-        <button disabled={w.busy} onClick={() => setEditing(option.id)}>Edit</button>
-        <button className="danger" onClick={() => document.getElementById(`remove-${option.id}`)?.querySelector('button')?.focus()}>Remove</button></div>
-        {editing === option.id && <OptionForm itemId={item.id} previous={option} onCancel={() => setEditing(null)} onSaved={refresh} />}</>}
-    </motion.article>)}
-    {owner && <><button className="primary" onClick={() => { setNewStoreKey(key => key + 1); setEditing('new'); }}>Add a store</button>{editing === 'new' && <OptionForm key={newStoreKey} itemId={item.id} onCancel={() => setEditing(null)} onSaved={refresh} />}</>}
+    {options.map((option, index) => {
+      const checked = new Date(option.price_checked_at);
+      const tax = option.currency === 'USD' && option.tax_rate != null ? `${option.tax_rate}% tax` : '';
+      const shipping = option.shipping_amount == null ? '' : option.shipping_amount === 0 ? 'Free shipping'
+        : `${formatStoreShipping(option.shipping_amount, option.shipping_currency)} shipping / order`;
+      const productUrl = safeUrl(option.url);
+      const mapUrl = option.channel === 'in_person' ? safeUrl(option.map_url) : undefined;
+      return <motion.article className="option-card" key={option.id}
+        initial={index < 4 ? liftIn : false} animate={settled} transition={{ ...enter, delay: stagger(index + 1, 6) }}>
+        <h3>{storeTitle(option)}</h3>
+        {option.variant && <p className="option-variant">{option.variant}</p>}
+        <div className="tags">
+          {!owner && item.chosen_option_id === option.id && <span>Chosen</span>}
+          {lowest.includes(option.id) && <span>Lowest</span>}
+        </div>
+        {hasPrice(option)
+          ? <p>{option.currency === 'CNY' ? '¥' : '$'}{option.price.toFixed(2)} · {formatUSD(optionCost(option, item.quantity, list))} total for {item.quantity}</p>
+          : <p className="tag">Add a price to include this store in your budget.</p>}
+        <p>{option.channel === 'online' ? 'Online' : 'In person'}{option.channel === 'in_person' && <><br />{option.address || 'Address not entered'}<br />{option.hours_note}</>}</p>
+        {(tax || shipping) && <p>{[tax, shipping].filter(Boolean).join(' · ')}</p>}
+        {productUrl && <p><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a></p>}
+        {mapUrl && <p><a href={mapUrl} target="_blank" rel="noopener noreferrer">Open map ↗</a></p>}
+        <p className="hint">Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
+        {Date.now() - checked.getTime() > 2 * 86400000 && <p className="tag">Price may have changed</p>}
+        {owner && <><div className="actions">
+          {item.chosen_option_id === option.id ? <strong>Chosen ✓</strong> : <button disabled={w.busy} onClick={() => { void w.run(async () => { await saveItem(item.id, { chosen_option_id: option.id }); await refresh(); }); }}>Choose this</button>}
+          <button disabled={w.busy} onClick={() => setEditing(option.id)}>Edit</button>
+          <button className="danger" onClick={() => document.getElementById(`remove-${option.id}`)?.querySelector('button')?.focus()}>Remove</button>
+        </div>
+          {editing === option.id && <OptionForm itemId={item.id} previous={option} history={storeHistory} onCancel={() => setEditing(null)} onSaved={refresh} />}
+        </>}
+      </motion.article>;
+    })}
+    {owner && <><button className="primary" onClick={() => { setNewStoreKey(key => key + 1); setEditing('new'); }}>Add a store</button>{editing === 'new' && <OptionForm key={newStoreKey} itemId={item.id} history={storeHistory} onCancel={() => setEditing(null)} onSaved={refresh} />}</>}
     {owner ? <FocusableDisclosure ref={details} className="edit-details" summary={() => <>
       <strong>Edit details</strong><span>{priorities[item.priority]} · Qty {item.quantity} · {statuses[item.status]}</span>
     </>}>
       <ItemForm item={item} refresh={refresh} onSaved={button => details.current?.reveal(button)} />
-    </FocusableDisclosure> : <dl className="readonly">{[['Priority', priorities[item.priority]], ['Quantity', item.quantity], ['Coupon code', item.coupon_code ?? '—'], ['Deadline', item.deadline ?? '—'], ['Notes', item.notes ?? '—'], ['Status', statuses[item.status]], ...(['ordered', 'arrived'].includes(item.status) ? [['Actual spent', item.actual_amount != null ? `${item.actual_currency} ${item.actual_amount.toFixed(2)}` : 'Not entered']] : [])].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+    </FocusableDisclosure> : <dl className="readonly">{[['Priority', priorities[item.priority]], ['Quantity', item.quantity], ['Notes', item.notes ?? '—'], ['Status', statuses[item.status]], ...(['ordered', 'arrived'].includes(item.status) ? [['Actual spent', item.actual_amount != null ? `${item.actual_currency} ${item.actual_amount.toFixed(2)}` : 'Not entered']] : [])].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {w.error && <FocusError message={w.error} />}
     {people && <motion.div initial={liftIn} animate={settled} transition={{ ...enter, delay: stagger(Math.min(options.length, 4) + 1, 6) }}>
       <ItemTalk onDeleted={deleted} key={item.id} itemId={item.id} people={people} />
     </motion.div>}
     {owner && <section className="delete-item"><h2>Danger zone</h2>
-      {options.map(option => <div key={option.id} id={`remove-${option.id}`}><span>{option.store || option.variant || 'Store'}</span>
+      {options.map(option => <div key={option.id} id={`remove-${option.id}`}><span>{storeTitle(option)}</span>
         <ConfirmDelete label="store" buttonLabel="Remove" busy={w.busy} onDelete={() => { void w.run(async () => {
-          await deleteOption(option.id); await refresh(); setEditing(null); deleted(option.store || option.variant || 'Store');
+          await deleteOption(option.id); await refresh(); setEditing(null); deleted(storeTitle(option));
         }); }} /></div>)}
       <ConfirmDelete label="item" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteItem(item.id); await onDeleted(); }); }} />
     </section>}
@@ -206,7 +228,7 @@ function DetailRoute({ data, people, refresh, select, showDeparture, notify }: {
   if (!item || !list) return <p>Item not found. <Link to="/">Back to notebook</Link></p>;
   const options = data.options.filter(option => option.item_id === item.id);
   const photos = data.photos.filter(photo => photo.item_id === item.id);
-  return <ItemDetail key={location.hash === '#price' ? `${item.id}:${location.key}` : item.id} item={item} list={list} options={options} photos={photos}
+  return <ItemDetail key={location.hash === '#price' ? `${item.id}:${location.key}` : item.id} item={item} list={list} options={options} storeHistory={data.options} photos={photos}
     owner={item.owner_id === people.me.user_id} people={people} refresh={refresh} onDeleted={async () => {
       await refresh();
       const index = data.items.filter(row => row.list_id === list.id && row.owner_id === item.owner_id).findIndex(row => row.id === item.id);
@@ -393,7 +415,7 @@ export function Notebook() {
           owners={people} emptyMessage="Neither of you has added any wishes yet." />
       </motion.div>} />
       <Route path="/settings" element={<ActivityForm key={list.id} list={list} userId={userId} budget={myBudget} showForwarding={hasCnyItems(own, data.options) || myBudget?.forwarding_amount != null} onSaved={saved} onDeleted={async () => { await refresh(); navigate('/'); deletion.show(list.name); }} />} />
-      <Route path="/activities/new" element={<ActivityForm hasActivities userId={userId} onSaved={createActivity} />} />
+      <Route path="/activities/new" element={<ActivityForm hasActivities defaultFx={data.lists[0]?.fx_cny_per_usd} userId={userId} onSaved={createActivity} />} />
       <Route path="/items/:id" element={<DetailRoute data={data} people={people} refresh={refresh} select={select} showDeparture={setDeparting} notify={deletion.show} />} /><Route path="*" element={<p>Page not found. <Link to="/">Back to notebook</Link></p>} />
     </Routes></>;
 }

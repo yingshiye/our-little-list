@@ -38,7 +38,7 @@ export async function deleteList(id: string) {
   check(error);
   await deletePhotoFiles(paths);
 }
-export type ItemInput = Pick<Item, 'name' | 'priority' | 'quantity' | 'coupon_code' | 'deadline' | 'notes' | 'status' | 'actual_amount' | 'actual_currency'>;
+export type ItemInput = Pick<Item, 'name' | 'priority' | 'quantity' | 'notes' | 'status' | 'actual_amount' | 'actual_currency'>;
 export async function saveItem(id: string, input: ItemInput | Pick<Item, 'chosen_option_id'>) { const { error } = await client().from('items').update(input).eq('id', id); check(error); }
 export async function deleteItem(id: string) {
   const paths = await findPhotoPaths({ itemId: id });
