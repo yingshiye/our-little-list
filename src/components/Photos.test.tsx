@@ -1,0 +1,184 @@
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
+import { expect, it, vi } from 'vitest';
+import type { Item, Photo } from '../lib/types';
+import { PhotoGallery } from './Photos';
+import { ConfirmDelete } from './ShoppingForms';
+
+type Scope = { state: unknown[]; refs: { current: unknown }[] };
+const hooks = vi.hoisted(() => ({
+  scope: undefined as Scope | undefined,
+  state: 0,
+  ref: 0,
+  layout: undefined as (() => void | (() => void)) | undefined,
+}));
+
+// Exercise the rendered event handlers in Vitest's Node environment.
+vi.mock('react', async importOriginal => ({
+  ...await importOriginal<typeof import('react')>(),
+  useState(initial: unknown) {
+    const state = hooks.scope!.state;
+    const slot = hooks.state++;
+    if (!(slot in state)) state[slot] = initial;
+    return [state[slot], (value: unknown) => { state[slot] = value; }];
+  },
+  useRef(initial: unknown) {
+    return hooks.scope!.refs[hooks.ref++] ??= { current: initial };
+  },
+  useEffect: () => {},
+  useLayoutEffect: (effect: () => void | (() => void)) => { hooks.layout = effect; },
+}));
+vi.mock('../lib/supabase', () => ({ supabase: null }));
+
+type Element = ReactElement<{
+  children?: ReactNode;
+  ref?: { current: unknown };
+  onClick?: (event?: unknown) => void;
+  onChange?: (event: unknown) => void;
+  onCancel?: (event: unknown) => void;
+  onClose?: () => void;
+  [key: string]: unknown;
+}>;
+
+function find(tree: ReactNode, matches: (element: Element) => boolean): Element | undefined {
+  for (const child of Children.toArray(tree)) {
+    if (!isValidElement<Element['props']>(child)) continue;
+    if (matches(child)) return child;
+    const nested = find(child.props.children, matches);
+    if (nested) return nested;
+  }
+}
+
+function testRenderer() {
+  const scope = { state: [], refs: [] };
+  return (component: () => ReactNode) => {
+    hooks.scope = scope;
+    hooks.state = hooks.ref = 0;
+    return component();
+  };
+}
+
+function expand(element: Element) {
+  return (element.type as (props: Element['props']) => ReactNode)(element.props);
+}
+
+const item = { id: 'item', name: 'Coat' } as Item;
+const photo: Photo = { id: 'photo', item_id: item.id, option_id: null, owner_id: 'owner', path_full: 'full.jpg', path_thumb: 'thumb.jpg', width: 1200, height: 800, created_at: '' };
+const secondPhoto = { ...photo, id: 'second', path_full: 'second-full.jpg', path_thumb: 'second-thumb.jpg' };
+const view = 'Photo of Coat, open viewer';
+const options = 'Photo of Coat, open options';
+
+function setup(photos = [photo], owner = true, mainPhoto = photos[0]) {
+  const render = testRenderer();
+  const renderDialog = testRenderer();
+  const renderConfirmation = testRenderer();
+  const trigger = { focus: vi.fn() };
+  const picker = { click: vi.fn() };
+  const actions = { busy: false, save: vi.fn(), remove: vi.fn() };
+  const gallery = () => render(() => PhotoGallery({ item, photos, mainPhoto, urls: new Map(), actions: owner ? actions : undefined }));
+  function open(label = options) {
+    find(gallery(), element => element.props['aria-label'] === label)!.props.onClick!({ currentTarget: trigger });
+  }
+  function dialog() {
+    const component = find(gallery(), element => Boolean(element.props.onClose))!;
+    return renderDialog(() => expand(component)) as Element;
+  }
+  function confirmation() {
+    const component = find(dialog(), element => element.type === ConfirmDelete)!;
+    return renderConfirmation(() => expand(component)) as Element;
+  }
+  function input() {
+    const field = find(gallery(), element => element.props.type === 'file')!;
+    field.props.ref!.current = picker;
+    return field;
+  }
+  return { actions, confirmation, dialog, gallery, input, open, picker, trigger };
+}
+
+const button = (tree: ReactNode, text: string) =>
+  find(tree, element => element.type === 'button' && element.props.children === text);
+
+it.each(['Escape', 'backdrop'])('opens a labelled sheet, focuses View photo, and restores focus on %s', dismissal => {
+  const gallery = setup();
+  gallery.open();
+  const dialog = gallery.dialog();
+  expect(dialog.props).toMatchObject({ role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Photo options for Coat' });
+  const native = { showModal: vi.fn(), close: vi.fn() };
+  const viewButton = { focus: vi.fn() };
+  dialog.props.ref!.current = native;
+  button(dialog, 'View photo')!.props.ref!.current = viewButton;
+  const cleanup = hooks.layout!();
+  expect(native.showModal).toHaveBeenCalledOnce();
+  expect(viewButton.focus).toHaveBeenCalledOnce();
+
+  if (dismissal === 'Escape') {
+    const preventDefault = vi.fn();
+    dialog.props.onCancel!({ preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+  } else {
+    const backdrop = {};
+    dialog.props.onClick!({ target: {}, currentTarget: backdrop });
+    expect(gallery.dialog().props.role).toBe('dialog');
+    dialog.props.onClick!({ target: backdrop, currentTarget: backdrop });
+  }
+  expect(find(gallery.gallery(), element => Boolean(element.props.onClose))).toBeUndefined();
+  cleanup?.();
+  hooks.layout!();
+  expect(native.close).toHaveBeenCalledOnce();
+  expect(gallery.trigger.focus).toHaveBeenCalledOnce();
+});
+
+it('opens the viewer from owner options or directly from a partner photo', () => {
+  const owner = setup();
+  owner.open();
+  button(owner.dialog(), 'View photo')!.props.onClick!();
+  expect(owner.dialog().props.className).toBe('photo-viewer');
+
+  const partner = setup([photo], false);
+  partner.open(view);
+  expect(partner.dialog().props.className).toBe('photo-viewer');
+  expect(find(partner.gallery(), element => element.props.type === 'file')).toBeUndefined();
+});
+
+it.each(['Replace photo', 'Add photo'])('opens a single-image picker with %s and saves the chosen file', label => {
+  const replacing = label === 'Replace photo';
+  const gallery = setup(replacing ? [photo] : []);
+  const input = gallery.input();
+  expect(input.props).toMatchObject({ type: 'file', accept: 'image/*', hidden: true });
+
+  if (replacing) {
+    gallery.open();
+    const dialog = gallery.dialog();
+    const native = { close: vi.fn() };
+    dialog.props.ref!.current = native;
+    gallery.picker.click.mockImplementation(() => expect(native.close).toHaveBeenCalledOnce());
+    button(dialog, label)!.props.onClick!();
+    expect(find(gallery.gallery(), element => Boolean(element.props.onClose))).toBeUndefined();
+  } else {
+    const placeholder = button(gallery.gallery(), label)!;
+    expect(placeholder.props).toMatchObject({ className: 'photo-add', type: 'button' });
+    placeholder.props.onClick!();
+  }
+  expect(gallery.picker.click).toHaveBeenCalledOnce();
+  const file = new File(['image'], 'coat.png', { type: 'image/png' });
+  const field = { files: [file], value: 'coat.png' };
+  input.props.onChange!({ currentTarget: field });
+  expect(gallery.actions.save).toHaveBeenCalledExactlyOnceWith(file);
+  expect(field.value).toBe('');
+});
+
+it('uses the designated main photo and confirms deletion of the tapped legacy thumbnail', () => {
+  const gallery = setup([photo, secondPhoto], true, secondPhoto);
+  const primary = find(gallery.gallery(), element => element.props['aria-label'] === options)!;
+  expect(find(primary, element => element.props.path === secondPhoto.path_full)).toBeDefined();
+  const thumbnails = find(gallery.gallery(), element => element.props.className === 'photo-thumbnails');
+  expect(find(thumbnails, element => element.props.path === photo.path_thumb)).toBeDefined();
+  gallery.open('Photo 2 of Coat, open options');
+  expect(button(gallery.dialog(), 'Replace photo')).toBeUndefined();
+  gallery.confirmation().props.onClick!();
+  expect(gallery.actions.remove).not.toHaveBeenCalled();
+  button(gallery.confirmation(), 'Keep it')!.props.onClick!();
+  expect(gallery.actions.remove).not.toHaveBeenCalled();
+  gallery.confirmation().props.onClick!();
+  find(gallery.confirmation(), element => element.props['aria-label'] === 'Confirm delete')!.props.onClick!();
+  expect(gallery.actions.remove).toHaveBeenCalledExactlyOnceWith(photo);
+});

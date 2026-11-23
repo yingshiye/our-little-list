@@ -15,7 +15,18 @@ it('handles the real Taobao share format: label before the link, product name af
 });
 it('does not use a bare platform label as the name', () => { expect(extractShare('【天猫】https://m.tb.cn/h.xyz').name).toBe(''); });
 it('handles punctuation, whitespace, and text without a link', () => { expect(extractShare('  【商品】  好物\n https://a.co/test。')).toEqual({ name: '商品 好物', url: 'https://a.co/test' }); expect(extractShare('no link').url).toBe(''); });
-it('rejects executable links', () => { expect(safeUrl('javascript:alert(1)')).toBeUndefined(); });
+it.each(['javascript:alert(1)', 'ftp://example.com/file', 'https://', 'https:///item', 'bad input', 'example..com/x'])('rejects invalid link %s', value => {
+  expect(safeUrl(value)).toBeUndefined();
+  expect(extractShare(value).url).toBe('');
+});
+it.each([
+  ['HTTPS://WWW.Example.COM/Item?Token=AbC%2f#Part', 'https://www.example.com/Item?Token=AbC%2f#Part'],
+  ['Example.COM/x?Key=Value', 'https://example.com/x?Key=Value'],
+  ['http://Example.COM:8080/Item', 'http://example.com:8080/Item'],
+])('normalizes %s while preserving case outside the host and scheme', (input, expected) => {
+  expect(safeUrl(input)).toBe(expected);
+  expect(extractShare(input).url).toBe(expected);
+});
 
 it('uses the saved store name, then the bare hostname, then the default title', () => {
   const url = 'https://www.amazon.com:443/item?id=1';

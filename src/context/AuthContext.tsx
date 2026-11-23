@@ -5,6 +5,9 @@ import type { Profile } from '../lib/types';
 export type AuthState = { loading: boolean; userId: string | null; member: boolean; profile: Profile | null; partner: Profile | null; error: string };
 export const initialAuth: AuthState = { loading: true, userId: null, member: false, profile: null, partner: null, error: '' };
 export const AuthContext = createContext<{ state: AuthState; setProfile: (p: Profile) => void; retry: () => void } | null>(null);
+function hasLoadedAccount(state: AuthState, userId: string | null) {
+  return userId !== null && state.userId === userId && !state.loading && !state.error;
+}
 function isCredentialError(error: unknown) {
   if (error && typeof error === 'object') {
     if ('status' in error && error.status === 401) return true;
@@ -32,11 +35,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setState({ ...initialAuth, loading: false });
         return;
       }
-      setState({ ...initialAuth, userId, loading: false, error: message });
+      setState(previous => hasLoadedAccount(previous, userId)
+        ? previous
+        : { ...initialAuth, userId, loading: false, error: message });
     }
     async function resolve(userId: string | null) {
       const current = ++version;
-      setState({ ...initialAuth, userId });
+      // Supabase can re-confirm the same session when the tab becomes visible.
+      setState(previous => hasLoadedAccount(previous, userId) ? previous : { ...initialAuth, userId });
       try {
         const account = userId ? await loadAccount(userId) : { member: false, profile: null, partner: null };
         if (active && current === version) setState({ ...initialAuth, ...account, userId, loading: false });

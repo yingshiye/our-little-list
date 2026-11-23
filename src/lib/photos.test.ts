@@ -4,6 +4,7 @@ import type { Photo } from './types';
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
   upload: vi.fn(),
+  download: vi.fn(),
   remove: vi.fn(),
   sign: vi.fn(),
   processImage: vi.fn(),
@@ -11,20 +12,22 @@ const mocks = vi.hoisted(() => ({
 vi.mock('./account', () => ({
   client: () => ({
     from: mocks.from,
-    storage: { from: () => ({ upload: mocks.upload, remove: mocks.remove, createSignedUrls: mocks.sign }) },
+    storage: { from: () => ({ upload: mocks.upload, download: mocks.download, remove: mocks.remove, createSignedUrls: mocks.sign }) },
   }),
 }));
 vi.mock('./images', () => ({ processImage: mocks.processImage }));
-import { deletePhoto, deletePhotoFiles, findPhotoPaths, setMainPhoto, signedUrls, uploadPhoto } from './photos';
+import { deletePhoto, deletePhotoFiles, findPhotoPaths, replacePhoto, signedUrls, uploadPhoto } from './photos';
 
 function query(result: object) {
   const builder = {
     select: vi.fn().mockReturnThis(),
     order: vi.fn().mockReturnThis(),
     range: vi.fn().mockReturnThis(),
+    limit: vi.fn().mockReturnThis(),
     eq: vi.fn().mockReturnThis(),
     is: vi.fn().mockReturnThis(),
     insert: vi.fn().mockReturnThis(),
+    upsert: vi.fn().mockReturnThis(),
     update: vi.fn().mockReturnThis(),
     delete: vi.fn().mockReturnThis(),
     single: vi.fn().mockReturnThis(),
@@ -82,21 +85,21 @@ describe('uploadPhoto', () => {
     expect(mocks.upload.mock.invocationCallOrder[1]).toBeLessThan(insert.insert.mock.invocationCallOrder[0]);
   });
 
-  it('rejects the eleventh photo on the item without uploading', async () => {
-    const count = query({ count: 10, error: null });
-    await expect(uploadPhoto(input)).rejects.toThrow('Up to 10 photos per item.');
+  it('rejects a second photo on the item without uploading', async () => {
+    const count = query({ count: 1, error: null });
+    await expect(uploadPhoto(input)).rejects.toThrow('One photo per item.');
     expect(count.select).toHaveBeenCalledWith('id', { count: 'exact', head: true });
     expect(count.eq).toHaveBeenCalledExactlyOnceWith('item_id', itemId);
     expect(mocks.upload).not.toHaveBeenCalled();
   });
 
   it('serializes uploads to the same item when only one slot remains', async () => {
-    query({ count: 9, error: null });
+    query({ count: 0, error: null });
     query({ data: photo, error: null });
     query({ error: null });
-    query({ count: 10, error: null });
+    query({ count: 1, error: null });
     const results = await Promise.allSettled([uploadPhoto(input), uploadPhoto(input)]);
-    expect(results).toEqual([{ status: 'fulfilled', value: photo }, { status: 'rejected', reason: new Error('Up to 10 photos per item.') }]);
+    expect(results).toEqual([{ status: 'fulfilled', value: photo }, { status: 'rejected', reason: new Error('One photo per item.') }]);
     expect(mocks.upload).toHaveBeenCalledTimes(2);
   });
 
@@ -156,7 +159,117 @@ describe('uploadPhoto', () => {
   });
 });
 
-describe('photo deletion and main photo', () => {
+describe('replacePhoto', () => {
+  const oldId = '86299346-4f1f-4079-a784-346ce6401085';
+  const old = { ...photo, id: oldId, path_full: fullPath.replace(photoId, oldId), path_thumb: thumbPath.replace(photoId, oldId) };
+  const oldPaths = [old.path_full, old.path_thumb];
+  const replace = () => replacePhoto({ ...input, old });
+
+  function existingPhoto(main: string | null = oldId) {
+    query({ data: [{ id: oldId }], error: null });
+    query({ data: { main_photo_id: main }, error: null });
+    mocks.download.mockResolvedValueOnce({ data: full, error: null }).mockResolvedValueOnce({ data: thumb, error: null });
+  }
+
+  it('sets the uploaded replacement as main before removing the old files and row', async () => {
+    existingPhoto();
+    const insert = query({ data: photo, error: null });
+    const main = query({ data: { id: itemId }, error: null });
+    const remove = query({ data: { id: oldId }, error: null });
+    await expect(replace()).resolves.toEqual(photo);
+    expect(main.update).toHaveBeenCalledExactlyOnceWith({ main_photo_id: photoId });
+    expect(main.eq).toHaveBeenCalledWith('id', itemId);
+    expect(main.eq).toHaveBeenCalledWith('main_photo_id', oldId);
+    expect(remove.eq).toHaveBeenCalledExactlyOnceWith('id', oldId);
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith(oldPaths);
+    const completedInOrder = [
+      ...mocks.upload.mock.invocationCallOrder,
+      insert.insert.mock.invocationCallOrder[0],
+      main.update.mock.invocationCallOrder[0],
+      mocks.remove.mock.invocationCallOrder[0],
+      remove.delete.mock.invocationCallOrder[0],
+    ];
+    expect(completedInOrder).toEqual([...completedInOrder].sort((a, b) => a - b));
+  });
+
+  it('leaves the previous photo untouched when the new thumbnail upload fails', async () => {
+    existingPhoto();
+    mocks.upload.mockResolvedValueOnce({ error: null }).mockResolvedValueOnce({ error: denied });
+    await expect(replace()).rejects.toEqual(denied);
+    expect(mocks.from.mock.calls).toEqual([['photos'], ['items']]);
+    expect(mocks.download).not.toHaveBeenCalled();
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith([fullPath, thumbPath]);
+  });
+
+  it('discards the new row and files when setting the replacement as main fails', async () => {
+    existingPhoto(null);
+    query({ data: photo, error: null });
+    const main = query({ error: denied });
+    const restore = query({ error: null });
+    const discard = query({ data: { id: photoId }, error: null });
+    await expect(replace()).rejects.toEqual(denied);
+    expect(main.is).toHaveBeenCalledWith('main_photo_id', null);
+    expect(restore.update).toHaveBeenCalledExactlyOnceWith({ main_photo_id: null });
+    expect(restore.eq).toHaveBeenCalledWith('main_photo_id', photoId);
+    expect(discard.eq).toHaveBeenCalledExactlyOnceWith('id', photoId);
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith([fullPath, thumbPath]);
+  });
+
+  it('restores the old photo if storage removes only one of its files', async () => {
+    existingPhoto();
+    query({ data: photo, error: null });
+    query({ data: { id: itemId }, error: null });
+    const restore = query({ error: null });
+    const discard = query({ data: { id: photoId }, error: null });
+    mocks.remove.mockResolvedValueOnce({ data: [old.path_full], error: null });
+    await expect(replace()).rejects.toThrow('Could not remove both files for the previous photo.');
+    expect(mocks.upload.mock.calls.slice(2)).toEqual([
+      [old.path_full, full, { contentType: 'image/jpeg', upsert: false }],
+      [old.path_thumb, thumb, { contentType: 'image/jpeg', upsert: false }],
+    ]);
+    expect(restore.update).toHaveBeenCalledExactlyOnceWith({ main_photo_id: oldId });
+    expect(discard.eq).toHaveBeenCalledExactlyOnceWith('id', photoId);
+    expect(mocks.remove.mock.calls).toEqual([[oldPaths], [[fullPath, thumbPath]]]);
+  });
+
+  it('restores the old files, row and main ID if the old row deletion response is lost', async () => {
+    existingPhoto();
+    query({ data: photo, error: null });
+    query({ data: { id: itemId }, error: null });
+    const offline = { message: 'Connection lost' };
+    const remove = query({ error: offline, status: 0 });
+    const restoreRow = query({ error: null });
+    const restoreMain = query({ error: null });
+    const discard = query({ data: { id: photoId }, error: null });
+    await expect(replace()).rejects.toEqual(offline);
+    expect(remove.eq).toHaveBeenCalledExactlyOnceWith('id', oldId);
+    expect(mocks.upload.mock.calls.slice(2).map(([path]) => path)).toEqual(oldPaths);
+    expect(restoreRow.upsert).toHaveBeenCalledExactlyOnceWith(old, { ignoreDuplicates: true });
+    expect(restoreMain.update).toHaveBeenCalledExactlyOnceWith({ main_photo_id: oldId });
+    expect(discard.eq).toHaveBeenCalledExactlyOnceWith('id', photoId);
+    expect(mocks.remove.mock.calls).toEqual([[oldPaths], [[fullPath, thumbPath]]]);
+  });
+
+  it('rejects replacement when the item still has several legacy photos', async () => {
+    query({ data: [{ id: oldId }, { id: 'legacy' }], error: null });
+    await expect(replace()).rejects.toThrow('One photo per item.');
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it('rejects a second replacement using a stale old photo after the lock is released', async () => {
+    existingPhoto();
+    query({ data: photo, error: null });
+    query({ data: { id: itemId }, error: null });
+    query({ data: { id: oldId }, error: null });
+    query({ data: [{ id: photoId }], error: null });
+    const results = await Promise.allSettled([replace(), replace()]);
+    expect(results[0]).toEqual({ status: 'fulfilled', value: photo });
+    expect(results[1]).toEqual({ status: 'rejected', reason: new Error('This photo has changed. Reload the item before retrying.') });
+    expect(mocks.upload).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('photo deletion', () => {
   it('deletes the record before the two files', async () => {
     const remove = query({ data: { id: photoId }, error: null });
     await deletePhoto(photo);
@@ -197,12 +310,6 @@ describe('photo deletion and main photo', () => {
     if ('listId' in scope) expect(find.select).toHaveBeenCalledWith(expect.stringContaining('items!photos_item_id_fkey!inner(list_id)'));
   });
 
-  it('updates only the requested item when setting its main photo', async () => {
-    const main = query({ data: { id: itemId }, error: null });
-    await setMainPhoto(itemId, photoId);
-    expect(main.eq).toHaveBeenCalledWith('id', itemId);
-    expect(main.update).toHaveBeenCalledWith({ main_photo_id: photoId });
-  });
 });
 
 describe('signedUrls', () => {

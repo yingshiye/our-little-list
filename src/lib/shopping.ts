@@ -1,5 +1,6 @@
 import { client } from './account';
 import { deletePhotoFiles, findPhotoPaths, loadPhotos } from './photos';
+import { extractShare, safeUrl } from './stores';
 import type { Budget, Item, List, Option, Photo } from './types';
 export type NotebookData = { lists: List[]; budgets: Budget[]; items: Item[]; options: Option[]; photos: Photo[] };
 export function errorMessage(error: unknown) {
@@ -39,7 +40,7 @@ export async function deleteList(id: string) {
   await deletePhotoFiles(paths);
 }
 export type ItemInput = Pick<Item, 'name' | 'priority' | 'quantity' | 'notes' | 'status' | 'actual_amount' | 'actual_currency'>;
-export async function saveItem(id: string, input: ItemInput | Pick<Item, 'chosen_option_id'>) { const { error } = await client().from('items').update(input).eq('id', id); check(error); }
+export async function saveItem(id: string, input: Partial<ItemInput & Pick<Item, 'chosen_option_id'>>) { const { error } = await client().from('items').update(input).eq('id', id); check(error); }
 export async function deleteItem(id: string) {
   const paths = await findPhotoPaths({ itemId: id });
   const { error } = await client().from('items').delete().eq('id', id).select('id').single();
@@ -47,8 +48,18 @@ export async function deleteItem(id: string) {
   await deletePhotoFiles(paths);
 }
 export type OptionInput = Omit<Option, 'id' | 'item_id' | 'created_at' | 'price_checked_at'>;
+function savedLink(value: string | null, previous: string | null | undefined, normalize: (text: string) => string | undefined, message: string) {
+  if (!value?.trim()) return null;
+  const url = normalize(value);
+  if (url) return url;
+  // Allow other fields to be edited when an older row already has an invalid link.
+  if (value === previous) return value;
+  throw new Error(message);
+}
 export async function saveOption(itemId: string, input: OptionInput, previous?: Option): Promise<Option> {
-  const payload = { ...input, ...(previous && previous.price === input.price && previous.currency === input.currency ? {} : { price_checked_at: new Date().toISOString() }) };
+  const url = savedLink(input.url, previous?.url, text => extractShare(text).url, 'Enter an http(s) link.');
+  const map_url = savedLink(input.map_url, previous?.map_url, safeUrl, 'Enter an http(s) map link.');
+  const payload = { ...input, url, map_url, ...(previous && previous.price === input.price && previous.currency === input.currency ? {} : { price_checked_at: new Date().toISOString() }) };
   const query = previous ? client().from('options').update(payload).eq('id', previous.id) : client().from('options').insert({ ...payload, item_id: itemId });
   const { data, error } = await query.select().single(); check(error); return data as Option;
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { flushSync } from 'react-dom';
 import { motion } from 'motion/react';
 import { Link, Route, Routes, useInRouterContext, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -6,7 +7,7 @@ import { signOut } from '../lib/account';
 import { budgetProgressWidths } from '../lib/listview';
 import type { Budget, Item, List, Option, Photo, Profile } from '../lib/types';
 import { budgetSummary, formatUSD, hasCnyItems, hasPrice, lowestOptions, optionCost } from '../lib/money';
-import { deletePhoto, setMainPhoto, uploadPhoto } from '../lib/photos';
+import { deletePhoto, replacePhoto, uploadPhoto } from '../lib/photos';
 import { deleteItem, deleteOption, errorMessage, loadNotebook, readActivity, rememberActivity, saveItem, type NotebookData } from '../lib/shopping';
 import { loadSocial, type SocialData } from '../lib/social';
 import { formatStoreShipping, relativeTime, safeUrl, storeTitle } from '../lib/stores';
@@ -15,6 +16,7 @@ import { Avatar, defaultColors } from './Avatar';
 import { priorities, statuses } from './ItemLabels';
 import { ItemCollection, readPreferences, type DepartingWish } from './ItemCollection';
 import { ItemPrice } from './ItemPrice';
+import { ItemQuickEdit } from './ItemQuickEdit';
 import { ItemTalk, type SocialPeople } from './ItemTalk';
 import { PhotoGallery, usePhotoUrls, type PhotoActions } from './Photos';
 import { ActivityForm, ConfirmDelete, ItemForm, OptionForm, QuickAdd, useWrite } from './ShoppingForms';
@@ -84,8 +86,12 @@ export function BudgetPanel({ items, options, budget, list, person, readOnly = f
     <Disclosure summary={() => 'Details'}><dl className="summary-grid">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></Disclosure>
   </section>;
 }
-export function ItemDetail({ item, list, options, storeHistory = options, photos = [], owner, refresh, onDeleted, people }: { item: Item; list: List; options: Option[]; storeHistory?: readonly Option[]; photos?: Photo[]; owner: boolean; refresh: () => Promise<void>; onDeleted: () => Promise<void>; people?: SocialPeople }) {
+export function ItemDetail({ item, list, options, storeHistory = options, photos = [], owner: isOwner, refresh, onDeleted, people }: { item: Item; list: List; options: Option[]; storeHistory?: readonly Option[]; photos?: Photo[]; owner: boolean; refresh: () => Promise<void>; onDeleted: () => Promise<void>; people?: SocialPeople }) {
   const location = useLocation();
+  const from = location.state?.from;
+  const together = /^\/together\/?$/i.test(from?.pathname ?? '');
+  const owner = isOwner && !/^\/partner\/?$/i.test(from?.pathname ?? '');
+  const chat = together && Boolean(people);
   const deletion = useDeletionNotice();
   const chosen = options.find(option => option.id === item.chosen_option_id);
   const [editing, setEditing] = useState<string | null>(owner && location.hash === '#price' ? chosen?.id ?? options[0]?.id ?? 'new' : null);
@@ -96,46 +102,68 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
   }
   const w = useWrite();
   const photoNotice = useFeedback();
-  const [newStoreKey, setNewStoreKey] = useState(0);
-  const [progress, setProgress] = useState('');
-  const photoAlert = useRef<HTMLUListElement>(null);
-  const [photoErrors, setPhotoErrors] = useState<string[]>([]);
-  useEffect(() => { if (photoErrors.length) photoAlert.current?.focus(); }, [photoErrors]);
-  const { urls } = usePhotoUrls(photos.map(photo => photo.path_thumb));
+  const storeNotice = useFeedback();
+  const addStoreForm = useRef<HTMLFormElement>(null);
+  const addedStoreCard = useRef<HTMLElement>(null);
+  const [addedStoreId, setAddedStoreId] = useState<string>();
+  useEffect(() => {
+    const card = addedStoreCard.current;
+    card?.scrollIntoView({ block: 'start' });
+    card?.focus({ preventScroll: true });
+  }, [addedStoreId]);
 
-  function addPhotos(files: File[]) {
+  function openAddStore() {
+    // Mount and focus within the tap that opened the form.
+    flushSync(() => setEditing('new'));
+    const form = addStoreForm.current;
+    form?.scrollIntoView({ block: 'start' });
+    form?.querySelector<HTMLInputElement>('[name="store-name"]')?.focus({ preventScroll: true });
+  }
+
+  async function addedStore(saved: Option) {
+    await refresh();
+    setEditing(current => current === 'new' ? null : current);
+    setAddedStoreId(saved.id);
+    storeNotice.show('Store added');
+  }
+
+  const [uploading, setUploading] = useState(false);
+  const photoAlert = useRef<HTMLUListElement>(null);
+  const [photoError, setPhotoError] = useState('');
+  useEffect(() => { if (photoError) photoAlert.current?.focus(); }, [photoError]);
+  const mainPhoto = photos.find(photo => photo.id === item.main_photo_id) ?? photos[0];
+  const { urls } = usePhotoUrls(photos.map(photo => !chat && photo.id === mainPhoto?.id ? photo.path_full : photo.path_thumb));
+
+  function savePhoto(file: File, old?: Photo) {
     void w.run(async () => {
-      setPhotoErrors([]);
+      setPhotoError('');
       photoNotice.clear();
-      let failed = false;
-      let saved = false;
+      setUploading(true);
       try {
-        for (const [index, file] of files.entries()) {
-          setProgress(`Uploading ${index + 1} of ${files.length}…`);
-          try {
-            await uploadPhoto({ ownerId: item.owner_id, itemId: item.id, file });
-            saved = true;
-          } catch (error) {
-            failed = true;
-            setPhotoErrors(errors => [...errors, `${file.name || 'Pasted photo'} — ${errorMessage(error)}`]);
-          }
+        const input = { ownerId: item.owner_id, itemId: item.id, file };
+        try {
+          if (old) await replacePhoto({ ...input, old });
+          else await uploadPhoto(input);
+        } catch (error) {
+          setPhotoError(`${file.name || 'Pasted photo'} — ${errorMessage(error)}`);
+          return;
         }
-        if (saved) await refresh();
-        if (saved && !failed) photoNotice.show();
+        await refresh();
+        photoNotice.show();
       } finally {
-        setProgress('');
+        setUploading(false);
       }
     });
   }
 
   useEffect(() => {
-    if (!owner) return;
+    if (!owner || photos.length > 1) return;
     function paste(event: ClipboardEvent) {
       const file = Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'))
         ?? Array.from(event.clipboardData?.items ?? []).find(data => data.kind === 'file' && data.type.startsWith('image/'))?.getAsFile();
       if (!file || event.defaultPrevented) return;
       event.preventDefault();
-      if (!w.busy) addPhotos([file]);
+      if (!w.busy) savePhoto(file);
     }
     window.addEventListener('paste', paste);
     return () => window.removeEventListener('paste', paste);
@@ -143,28 +171,31 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
 
   const photoActions: PhotoActions | undefined = owner ? {
     busy: w.busy,
-    uploading: Boolean(progress),
-    add: addPhotos,
+    save: file => savePhoto(file, photos[0]),
     remove: photo => { void w.run(async () => { await deletePhoto(photo); await refresh(); deleted('Photo'); }); },
-    makeMain: id => { void w.run(async () => { await setMainPhoto(item.id, id); await refresh(); photoNotice.show(); }); },
   } : undefined;
   const lowest = lowestOptions(options, item.quantity, list);
-  return <section className="item-detail">{deletion.feedback}<Link state={{ restoreKey: location.state?.from?.key }} to={location.state?.from?.pathname ?? (owner ? '/' : '/partner')}>← Back to list</Link><h1>{item.name}</h1>
+  const thumbnail = mainPhoto && urls.get(mainPhoto.path_thumb);
+  const photoFeedback = <>
+    {photoNotice.feedback}
+    {uploading && <p role="status">Uploading photo…</p>}
+    {photoError && <ul className="photo-errors" role="alert" tabIndex={-1} ref={photoAlert}><li>{photoError}</li></ul>}
+  </>;
+  const detailPhoto = <>
+    <PhotoGallery item={item} mainPhoto={mainPhoto} photos={photos} urls={urls} actions={photoActions} />
+    {owner && photoFeedback}
+  </>;
+  const price = chosen && hasPrice(chosen)
+    ? <ItemPrice option={chosen} quantity={item.quantity} priceUsd={optionCost(chosen, item.quantity, list)} list={list} />
+    : owner ? <Link to="#price" state={location.state}>Add a price</Link> : 'Price not entered';
+  const detailContent = <>
     <section className="item-overview" aria-label="Wish overview">
-      <div className="overview-price">{chosen && hasPrice(chosen)
-        ? <ItemPrice option={chosen} quantity={item.quantity} priceUsd={optionCost(chosen, item.quantity, list)} list={list} />
-        : owner ? <Link to="#price" state={location.state}>Add a price</Link> : 'Price not entered'}</div>
-      {chosen ? <a href="#where-to-buy"><Icon kind="store" />{storeTitle(chosen)}</a>
-        : <a href="#where-to-buy"><Icon kind="store" />No store picked <span aria-hidden="true">↓</span></a>}
+      {!chat && !owner && <div className="overview-price">{price}</div>}
+      {(!owner || chat) && (chosen ? <a href="#where-to-buy"><Icon kind="store" />{storeTitle(chosen)}</a>
+        : <a href="#where-to-buy"><Icon kind="store" />No store picked <span aria-hidden="true">↓</span></a>)}
       <div className="tags"><span>{priorities[item.priority]}</span><span className="tag-status">{statuses[item.status]}</span></div>
       {item.notes && <p className="overview-notes">{item.notes}</p>}
     </section>
-    <motion.section aria-label="Photos" initial={liftIn} animate={settled} transition={enter}><h2>Photos</h2>
-      <PhotoGallery item={item} photos={photos} urls={urls} actions={photoActions} />
-      {photoNotice.feedback}
-      {progress && <p role="status">{progress}</p>}
-      {photoErrors.length > 0 && <ul className="photo-errors" role="alert" tabIndex={-1} ref={photoAlert}>{photoErrors.map((error, index) => <li key={index}>{error}</li>)}</ul>}
-    </motion.section>
     <h2 id="where-to-buy" tabIndex={-1}>Where to buy</h2>{!options.length && <p>No stores yet.</p>}
     {options.map((option, index) => {
       const checked = new Date(option.price_checked_at);
@@ -173,9 +204,11 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         : `${formatStoreShipping(option.shipping_amount, option.shipping_currency)} shipping / order`;
       const productUrl = safeUrl(option.url);
       const mapUrl = option.channel === 'in_person' ? safeUrl(option.map_url) : undefined;
-      return <motion.article className="option-card" key={option.id}
+      const justAdded = option.id === addedStoreId;
+      return <motion.article className="option-card" key={option.id} ref={justAdded ? addedStoreCard : undefined} tabIndex={justAdded ? -1 : undefined}
         initial={index < 4 ? liftIn : false} animate={settled} transition={{ ...enter, delay: stagger(index + 1, 6) }}>
         <h3>{storeTitle(option)}</h3>
+        {justAdded && storeNotice.feedback}
         {option.variant && <p className="option-variant">{option.variant}</p>}
         <div className="tags">
           {!owner && item.chosen_option_id === option.id && <span>Chosen</span>}
@@ -199,23 +232,54 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         </>}
       </motion.article>;
     })}
-    {owner && <><button className="primary" onClick={() => { setNewStoreKey(key => key + 1); setEditing('new'); }}>Add a store</button>{editing === 'new' && <OptionForm key={newStoreKey} itemId={item.id} history={storeHistory} onCancel={() => setEditing(null)} onSaved={refresh} />}</>}
+    {owner && <>
+      <button type="button" className="primary" disabled={editing === 'new'} onClick={openAddStore}>Add a store</button>
+      {editing === 'new' && <OptionForm ref={addStoreForm} itemId={item.id} history={storeHistory} onCancel={() => setEditing(null)} onSaved={addedStore} />}
+    </>}
     {owner ? <FocusableDisclosure ref={details} className="edit-details" summary={() => <>
       <strong>Edit details</strong><span>{priorities[item.priority]} · Qty {item.quantity} · {statuses[item.status]}</span>
     </>}>
       <ItemForm item={item} refresh={refresh} onSaved={button => details.current?.reveal(button)} />
     </FocusableDisclosure> : <dl className="readonly">{[['Priority', priorities[item.priority]], ['Quantity', item.quantity], ['Notes', item.notes ?? '—'], ['Status', statuses[item.status]], ...(['ordered', 'arrived'].includes(item.status) ? [['Actual spent', item.actual_amount != null ? `${item.actual_currency} ${item.actual_amount.toFixed(2)}` : 'Not entered']] : [])].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
     {w.error && <FocusError message={w.error} />}
-    {people && <motion.div initial={liftIn} animate={settled} transition={{ ...enter, delay: stagger(Math.min(options.length, 4) + 1, 6) }}>
-      <ItemTalk onDeleted={deleted} key={item.id} itemId={item.id} people={people} />
-    </motion.div>}
-    {owner && <section className="delete-item"><h2>Danger zone</h2>
+  </>;
+  const dangerZone = owner && <section className="delete-item"><h2>Danger zone</h2>
       {options.map(option => <div key={option.id} id={`remove-${option.id}`}><span>{storeTitle(option)}</span>
         <ConfirmDelete label="store" buttonLabel="Remove" busy={w.busy} onDelete={() => { void w.run(async () => {
           await deleteOption(option.id); await refresh(); setEditing(null); deleted(storeTitle(option));
         }); }} /></div>)}
       <ConfirmDelete label="item" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteItem(item.id); await onDeleted(); }); }} />
-    </section>}
+    </section>;
+  return <section className="item-detail">{deletion.feedback}<Link state={{ restoreKey: from?.key }} to={from?.pathname ?? (isOwner ? '/' : '/partner')}>← Back to list</Link>
+    {chat && people ? <>
+      <section className="chat-item-summary" aria-label="Wish summary">
+        <div className="item-thumb" aria-hidden="true">
+          {thumbnail ? <img src={thumbnail} alt="" /> : <span className="photo-placeholder"><Icon kind="store" /></span>}
+        </div>
+        <div className="chat-item-copy">
+          <h1>{item.name}</h1>
+          <div className="chat-item-meta">
+            <span className="overview-price">{price}</span>
+            <span>{chosen ? storeTitle(chosen) : 'No store picked'}</span>
+            <span className="chat-item-owner">{(isOwner ? people.me : people.partner).display_name}</span>
+          </div>
+        </div>
+      </section>
+      {owner && photoFeedback}
+      <ItemTalk key={item.id} itemId={item.id} people={people} mode="chat" onDeleted={name => deletion.show(name)}>
+        <Disclosure className="chat-item-details" initialOpen={location.hash === '#price'} summary={() => 'Details and stores'}>
+          {detailContent}
+          {dangerZone}
+        </Disclosure>
+      </ItemTalk>
+    </> : <>
+      {owner ? <ItemQuickEdit item={item} chosen={chosen} first={options[0]} history={storeHistory} refresh={refresh} afterHeading={detailPhoto} />
+        : <><h1>{item.name}</h1>{detailPhoto}</>}
+      {detailContent}
+      {people ? <ItemTalk key={item.id} itemId={item.id} people={people} mode={owner ? 'edit' : 'partner'} onDeleted={name => deletion.show(name)}>
+        {dangerZone}
+      </ItemTalk> : dangerZone}
+    </>}
   </section>;
 }
 function DetailRoute({ data, people, refresh, select, showDeparture, notify }: {
@@ -309,6 +373,7 @@ export function Notebook() {
   const [loading, setLoading] = useState(true);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [slowLoad, setSlowLoad] = useState(false);
+  const refreshRevision = useRef(0);
   const [signOutError, setSignOutError] = useState('');
   const [social, setSocial] = useState<SocialData>();
   const [socialError, setSocialError] = useState(false);
@@ -332,7 +397,36 @@ export function Notebook() {
     const frame = requestAnimationFrame(() => setDeparting(undefined));
     return () => cancelAnimationFrame(frame);
   }, [departing, pathname]);
-  async function refresh() { const loaded = await loadNotebook(); setData(loaded); setError(''); }
+  async function refresh() {
+    refreshRevision.current++;
+    const loaded = await loadNotebook();
+    refreshRevision.current++;
+    setData(loaded);
+    setError('');
+  }
+  const hasData = data !== null;
+  useEffect(() => {
+    if (!hasData || typeof document === 'undefined') return;
+    let active = true;
+    let reading = false;
+    function refreshWhenVisible() {
+      if (document.visibilityState !== 'visible' || reading) return;
+      reading = true;
+      const revision = refreshRevision.current;
+      void loadNotebook().then(loaded => {
+        // A refresh after a write takes precedence over this background read.
+        if (active && revision === refreshRevision.current) {
+          setData(loaded);
+          setError('');
+        }
+      }).catch(() => {}).finally(() => { reading = false; });
+    }
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [hasData, userId]);
   useEffect(() => {
     let active = true;
     setLoading(true);

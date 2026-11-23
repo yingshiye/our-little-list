@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { FocusError, useFeedback } from './Feedback';
 import { priorities, statuses } from './ItemLabels';
 import { WritingControl } from './MotionFeedback';
@@ -15,18 +15,40 @@ export function useWrite() {
     setBusy(true); setError('');
     try { await action(); } catch (e) { setError(errorMessage(e)); } finally { writing.current = false; setBusy(false); }
   }
-  return { busy, error, run };
+  return { busy, error, run, clearError: () => setError('') };
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) { return <label className="field"><span>{label}</span>{children}</label>; }
+export const linkInputProps = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false };
 export function Amount({ name, value, required = false, max }: { name: string; value?: number | null; required?: boolean; max?: number }) { return <input name={name} type="number" inputMode="decimal" min="0" max={max} step="any" defaultValue={value ?? ''} required={required} />; }
 export function CurrencySelect({ name, value }: { name: string; value?: Currency | null }) { return <select name={name} defaultValue={value ?? 'USD'}><option>USD</option><option>CNY</option></select>; }
 const num = (f: FormData, key: string) => Number(f.get(key));
 const nullableNum = (f: FormData, key: string) => f.get(key) === '' || f.get(key) === null ? null : num(f, key);
 const str = (f: FormData, key: string) => String(f.get(key) ?? '').trim();
+function revealConfirmation(node: HTMLDivElement | null) {
+  const view = node?.ownerDocument.defaultView;
+  if (!node || !view) return;
+  const frame = view.requestAnimationFrame(() => {
+    const composer = node.closest('.delete-item') && node.closest('.item-detail')
+      ?.querySelector(':scope > .note-composer:not([hidden])');
+    if (composer) {
+      const viewport = view.visualViewport;
+      const viewportBottom = viewport ? viewport.offsetTop + viewport.height : view.innerHeight;
+      const clearBottom = Math.min(viewportBottom, composer.getBoundingClientRect().top) - 16;
+      // The sticky composer can cover a box that already fits in the viewport.
+      const overlap = Math.ceil(node.getBoundingClientRect().bottom - clearBottom);
+      if (overlap > 0) {
+        view.scrollBy({ top: overlap, behavior: 'instant' });
+        return;
+      }
+    }
+    node.scrollIntoView({ block: 'nearest' });
+  });
+  return () => view.cancelAnimationFrame(frame);
+}
 export function ConfirmDelete({ label, buttonLabel, busy, onDelete }: { label: string; buttonLabel?: string; busy: boolean; onDelete: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const compact = label === 'photo';
-  return confirm ? <div className="confirmation" role="group" aria-label={`Confirm ${label}`}>
+  return confirm ? <div ref={revealConfirmation} className="confirmation" role="group" aria-label={`Confirm ${label}`}>
     <p>Delete {label}?{!compact && ' This cannot be undone.'}</p>
     <div className="confirmation-actions">
       <button type="button" className="danger" aria-label="Confirm delete" disabled={busy} onClick={onDelete}>{compact ? 'Delete' : 'Confirm delete'}</button>
@@ -74,17 +96,18 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
   const committed = useRef<{ draft: string; file?: File; id: string; warning: string } | null>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const [photoWarning, setPhotoWarning] = useState('');
-  function link(text: string) { const share = extractShare(text); setUrl(share.url || text); if (share.url) { setCurrency(detectStore(share.url).currency); if (!name.trim() && share.name) setName(share.name); } }
+  function link(text: string) { const share = extractShare(text); setUrl(text); if (share.url) { setCurrency(detectStore(share.url).currency); if (!name.trim() && share.name) setName(share.name); } }
   function submit(e: FormEvent) { e.preventDefault(); void w.run(async () => {
     notice.clear();
     setPhotoWarning('');
     if (!name.trim()) throw new Error('Enter an item name.');
-    if (url && !extractShare(url).url) throw new Error('Enter an http(s) product link.');
+    const productUrl = extractShare(url).url;
+    if (url.trim() && !productUrl) throw new Error('Enter an http(s) product link.');
     const file = photoInput.current?.files?.[0];
-    const draft = JSON.stringify([name, url, price, currency]);
+    const draft = JSON.stringify([name, productUrl, price, currency]);
     // A refresh can fail after the insert has committed. Retry that read without adding a second wish.
     if (committed.current?.draft !== draft || committed.current.file !== file) {
-      const option = url || price !== '' ? { ...emptyOption(), ...detectStore(url), url: url || null, price: price === '' ? 0 : Number(price), currency } : undefined;
+      const option = productUrl || price !== '' ? { ...emptyOption(), ...detectStore(productUrl), url: productUrl || null, price: price === '' ? 0 : Number(price), currency } : undefined;
       const item = await quickAdd(listId, userId, name, option);
       const result = { draft, file, id: item.id, warning: '' };
       committed.current = result;
@@ -105,7 +128,7 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
     onAdded?.(result.id);
     if (!result.warning) notice.show(`Added "${Array.from(name.trim()).slice(0, 30).join('')}"`);
   }); }
-  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input name="wish-name" ref={nameInput} required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Product link or share text (optional)"><input value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{!photoWarning && notice.feedback}{photoWarning && <FocusError message={photoWarning} />}{w.error && <FocusError message={w.error} />}</form></section>;
+  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input name="wish-name" ref={nameInput} required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Product link or share text (optional)"><input {...linkInputProps} value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{!photoWarning && notice.feedback}{photoWarning && <FocusError message={photoWarning} />}{w.error && <FocusError message={w.error} />}</form></section>;
 }
 function RadioPills<Value extends string>({ label, name, labels, selected, onChange }: {
   label: string; name: string; labels: Record<Value, string>; selected: Value; onChange: (value: Value) => void;
@@ -147,25 +170,113 @@ export function ItemForm({ item, refresh, onSaved }: { item: Item; refresh: () =
     <WritingControl busy={w.busy}><button type="submit" aria-disabled={w.busy}>Save item</button></WritingControl>{notice.feedback}{w.error && <FocusError message={w.error} />}
   </form>;
 }
-export function OptionForm({ itemId, previous, history, onSaved, onCancel }: { itemId: string; previous?: Option; history: readonly Option[]; onSaved: (saved: Option) => Promise<void>; onCancel: () => void }) {
+export function optionFields(option: Option): OptionInput {
+  const { id: _id, item_id: _itemId, created_at: _createdAt, price_checked_at: _checkedAt, ...input } = option;
+  return input;
+}
+
+export function optionLink(draft: Pick<OptionInput, 'store' | 'currency'>, value: string, autoStore: boolean) {
+  const { url } = extractShare(value);
+  const next = { store: draft.store, currency: draft.currency, url: value || null };
+  if (!url) return next;
+  const detected = detectStore(url);
+  return { ...next, currency: detected.currency, store: autoStore ? detected.store || null : draft.store };
+}
+
+export function validateOptionLink(url: string | null) {
+  if (url?.trim() && !extractShare(url).url) throw new Error('Enter an http(s) link.');
+}
+
+export function readStorePrice(form: HTMLFormElement) {
+  return form.querySelector<HTMLInputElement>('input[name="store-price"]')?.valueAsNumber ?? NaN;
+}
+
+export function saveStoreOption(itemId: string, input: Omit<OptionInput, 'channel'> & { channel: Option['channel'] | null }, previous?: Option) {
+  if (!Number.isFinite(input.price) || input.price < 0) throw new Error('Enter a price of 0 or more.');
+  return saveOption(itemId, {
+    ...input,
+    channel: input.channel ?? 'online',
+    shipping_currency: input.shipping_currency ?? (input.shipping_amount == null ? null : 'USD'),
+  }, previous);
+}
+
+export function StoreNameField({ value, history, onChange, onSelect = onChange, onBlur }: {
+  value: string | null;
+  history: readonly Option[];
+  onChange: (value: string) => void;
+  onSelect?: (value: string) => void;
+  onBlur?: () => void;
+}) {
+  const query = value?.trim().toLowerCase() ?? '';
+  const suggestions = storeNames(history).filter(name => name.toLowerCase().includes(query)).slice(0, 6);
+  return <div className="store-name-field">
+    <Field label="Store"><input name="store-name" autoComplete="off" value={value ?? ''} onChange={e => onChange(e.target.value)} onBlur={onBlur} /></Field>
+    {suggestions.length > 0 && <div className="form-pills store-suggestions" role="group" aria-label="Previously used stores">
+      {suggestions.map(name => <button key={name} type="button" onClick={() => onSelect(name)}>{name}</button>)}
+    </div>}
+  </div>;
+}
+
+export function OptionLocationFields({ draft, update }: {
+  draft: Pick<OptionInput, 'address' | 'map_url' | 'hours_note'>;
+  update: (patch: Partial<OptionInput>) => void;
+}) {
+  return <>
+    <Field label="Address"><input value={draft.address ?? ''} onChange={e => update({ address: e.target.value || null })} /></Field>
+    <Field label="Map link"><input {...linkInputProps} inputMode="url" value={draft.map_url ?? ''} onChange={e => update({ map_url: e.target.value || null })} /></Field>
+    <Field label="Hours note"><input value={draft.hours_note ?? ''} onChange={e => update({ hours_note: e.target.value || null })} /></Field>
+  </>;
+}
+
+export function OptionCostsFields({ draft, history, update }: {
+  draft: Pick<OptionInput, 'tax_rate' | 'shipping_amount' | 'shipping_currency'>;
+  history: readonly Option[];
+  update: (patch: Partial<OptionInput>) => void;
+}) {
+  const lastTax = latestStoreOption(history, option => option.tax_rate != null)?.tax_rate;
+  const lastShipping = latestStoreOption(history, option => option.shipping_amount != null);
+  return <>
+    <Field label="Tax rate (%) — blank uses activity default"><input type="number" inputMode="decimal" min="0" max="30" step="any" value={draft.tax_rate ?? ''} onChange={e => update({ tax_rate: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
+    <div className="form-pills" role="group" aria-label="Tax rate shortcuts">
+      <button type="button" onClick={() => update({ tax_rate: 0 })}>0%</button>
+      {lastTax != null && lastTax !== 0 && <button type="button" onClick={() => update({ tax_rate: lastTax })}>{lastTax}%</button>}
+    </div>
+    <Field label="Store shipping per order"><input type="number" inputMode="decimal" min="0" step="any" value={draft.shipping_amount ?? ''} onChange={e => update({ shipping_amount: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
+    <div className="form-pills" role="group" aria-label="Store shipping shortcuts">
+      <button type="button" onClick={() => update({ shipping_amount: 0 })}>Free</button>
+      {lastShipping?.shipping_amount != null && lastShipping.shipping_amount !== 0 && <button type="button"
+        onClick={() => update({ shipping_amount: lastShipping.shipping_amount, shipping_currency: lastShipping.shipping_currency ?? 'USD' })}>
+        {formatStoreShipping(lastShipping.shipping_amount, lastShipping.shipping_currency)}
+      </button>}
+    </div>
+    <Field label="Shipping currency"><select value={draft.shipping_currency ?? ''} onChange={e => update({ shipping_currency: e.target.value as Currency })}><option value="" disabled>USD (default)</option><option>USD</option><option>CNY</option></select></Field><p className="hint">Set shipping from China in activity settings.</p>
+  </>;
+}
+
+export function OptionForm({ itemId, previous, history, onSaved, onCancel, ref }: {
+  itemId: string; previous?: Option; history: readonly Option[]; onSaved: (saved: Option) => Promise<void>;
+  onCancel: () => void; ref?: Ref<HTMLFormElement>;
+}) {
   const notice = useFeedback();
   const stored = useRef(previous);
   const pendingStore = useRef(false);
-  const storeListId = useId();
   const [autoStore, setAutoStore] = useState(!previous?.store?.trim());
-  const [draft, setDraft] = useState<Omit<OptionInput, 'channel'> & { channel: Option['channel'] | null }>(() => {
-    // A stored price of 0 means "not entered yet", so show an empty field instead of "0".
-    if (!previous) return { ...emptyOption(), price: NaN, channel: null };
-    const { id: _id, item_id: _itemId, created_at: _createdAt, price_checked_at: _checkedAt, ...input } = previous;
-    return input.price > 0 ? input : { ...input, price: NaN };
-  }); const w = useWrite();
-  const lastTax = latestStoreOption(history, option => option.tax_rate != null)?.tax_rate;
-  const lastShipping = latestStoreOption(history, option => option.shipping_amount != null);
-  function text(key: 'variant' | 'address' | 'map_url' | 'hours_note', label: string) { return <Field label={label}><input value={draft[key] ?? ''} onChange={e => setDraft({ ...draft, [key]: e.target.value || null })} /></Field>; }
+  const [draft, setDraft] = useState<Omit<OptionInput, 'channel'> & { channel: Option['channel'] | null }>(() =>
+    previous ? optionFields(previous) : { ...emptyOption(), channel: null },
+  );
+  const w = useWrite();
+  function update(patch: Partial<OptionInput>) {
+    setDraft(current => ({ ...current, ...patch }));
+  }
   function editStore(store: string) {
     setAutoStore(!store.trim());
     pendingStore.current = true;
     setDraft(current => ({ ...current, store: store || null }));
+  }
+  function chooseStore(store: string) {
+    setAutoStore(false);
+    pendingStore.current = false;
+    setDraft(current => prefillStore({ ...current, store }, store, history));
   }
   function completeStore() {
     if (!pendingStore.current) return draft;
@@ -174,51 +285,40 @@ export function OptionForm({ itemId, previous, history, onSaved, onCancel }: { i
     setDraft(input);
     return input;
   }
-  function editLink(value: string) {
-    const { url } = extractShare(value);
-    setDraft(current => {
-      const next = { ...current, url: url || value || null };
-      if (!url) return next;
-      const detected = detectStore(url);
-      return { ...next, currency: detected.currency, store: autoStore ? detected.store || null : current.store };
-    });
-  }
-  return <form className="option-form" onSubmit={e => {
+  const moreFields = <>
+    <Field label="Style / size / color"><input value={draft.variant ?? ''} onChange={e => update({ variant: e.target.value || null })} /></Field>
+    <Field label="Currency"><select value={draft.currency} onChange={e => update({ currency: e.target.value as Currency })}><option>USD</option><option>CNY</option></select></Field>
+    <Field label="Channel"><select value={draft.channel ?? ''} onChange={e => setDraft(current => ({ ...current, channel: (e.target.value || null) as Option['channel'] | null }))}><option value="" disabled>Online (default)</option><option value="online">Online</option><option value="in_person">In person</option></select></Field>
+    {draft.channel === 'in_person' && <OptionLocationFields draft={draft} update={update} />}
+    <OptionCostsFields draft={draft} history={history} update={update} />
+  </>;
+  return <form ref={ref} className="option-form" onSubmit={e => {
     e.preventDefault();
     const form = e.currentTarget;
     notice.clear();
     void w.run(async () => {
-      const input = completeStore();
-      if (input.url && !extractShare(input.url).url) throw new Error('Enter an http(s) link.');
-      const saved = await saveOption(itemId, { ...input, channel: input.channel ?? 'online', shipping_currency: input.shipping_currency ?? (input.shipping_amount == null ? null : 'USD') }, stored.current);
+      const input = { ...completeStore(), price: readStorePrice(form) };
+      validateOptionLink(input.url);
+      const saved = await saveStoreOption(itemId, input, stored.current);
       stored.current = saved;
       await onSaved(saved);
+      if (!previous) return;
       notice.show();
       form.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus({ preventScroll: true });
     });
   }}>
-    {text('variant', 'Style / size / color')}
-    <Field label="Store"><input list={storeListId} value={draft.store ?? ''} onChange={e => editStore(e.target.value)} onBlur={completeStore} /></Field>
-    <datalist id={storeListId}>{storeNames(history).map(name => <option key={name} value={name} />)}</datalist>
-    <Field label="Product link or share text"><input value={draft.url ?? ''} onChange={e => editLink(e.target.value)} /></Field>
-    <Field label="Price"><input name="store-price" type="number" inputMode="decimal" min="0" step="any" required value={Number.isNaN(draft.price) ? '' : draft.price} onChange={e => setDraft({ ...draft, price: e.target.value === '' ? NaN : Number(e.target.value) })} /></Field>
-    <Field label="Currency"><select value={draft.currency} onChange={e => setDraft({ ...draft, currency: e.target.value as Currency })}><option>USD</option><option>CNY</option></select></Field>
-    <Field label="Channel"><select value={draft.channel ?? ''} onChange={e => setDraft({ ...draft, channel: (e.target.value || null) as Option['channel'] | null })}><option value="" disabled>Online (default)</option><option value="online">Online</option><option value="in_person">In person</option></select></Field>
-    {draft.channel === 'in_person' && <>{text('address', 'Address')}{text('map_url', 'Map link')}{text('hours_note', 'Hours note')}</>}
-    <Field label="Tax rate (%) — blank uses activity default"><input type="number" inputMode="decimal" min="0" max="30" step="any" value={draft.tax_rate ?? ''} onChange={e => setDraft({ ...draft, tax_rate: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
-    <div className="form-pills" role="group" aria-label="Tax rate shortcuts">
-      <button type="button" onClick={() => setDraft({ ...draft, tax_rate: 0 })}>0%</button>
-      {lastTax != null && lastTax !== 0 && <button type="button" onClick={() => setDraft({ ...draft, tax_rate: lastTax })}>{lastTax}%</button>}
+    <StoreNameField value={draft.store} history={history} onChange={editStore} onSelect={chooseStore} onBlur={completeStore} />
+    <Field label="Price"><input name="store-price" type="number" inputMode="decimal" min="0" step="any" required defaultValue={previous?.price ? previous.price : ''} /></Field>
+    <Field label="Product link or share text"><input {...linkInputProps} inputMode="url" value={draft.url ?? ''} onChange={e => { const value = e.target.value; setDraft(current => ({ ...current, ...optionLink(current, value, autoStore) })); }} /></Field>
+    {previous ? moreFields : <details className="disclosure option-more" onInvalid={e => { e.currentTarget.open = true; }}>
+      <summary>More options</summary>
+      <div>{moreFields}</div>
+    </details>}
+    <div className="actions">
+      <WritingControl busy={w.busy}><button type="submit" disabled={!previous && w.busy} aria-disabled={w.busy}>Save store</button></WritingControl>
+      <button type="button" disabled={w.busy} onClick={onCancel}>Cancel</button>
     </div>
-    <Field label="Store shipping per order"><input type="number" inputMode="decimal" min="0" step="any" value={draft.shipping_amount ?? ''} onChange={e => setDraft({ ...draft, shipping_amount: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
-    <div className="form-pills" role="group" aria-label="Store shipping shortcuts">
-      <button type="button" onClick={() => setDraft({ ...draft, shipping_amount: 0 })}>Free</button>
-      {lastShipping?.shipping_amount != null && lastShipping.shipping_amount !== 0 && <button type="button"
-        onClick={() => setDraft({ ...draft, shipping_amount: lastShipping.shipping_amount, shipping_currency: lastShipping.shipping_currency ?? 'USD' })}>
-        {formatStoreShipping(lastShipping.shipping_amount, lastShipping.shipping_currency)}
-      </button>}
-    </div>
-    <Field label="Shipping currency"><select value={draft.shipping_currency ?? ''} onChange={e => setDraft({ ...draft, shipping_currency: e.target.value as Currency })}><option value="" disabled>USD (default)</option><option>USD</option><option>CNY</option></select></Field><p className="hint">Set shipping from China in activity settings.</p>
-    <WritingControl busy={w.busy}><button type="submit" aria-disabled={w.busy}>Save store</button></WritingControl>{notice.feedback}<button type="button" disabled={w.busy} onClick={onCancel}>Cancel</button>{w.error && <FocusError message={w.error} />}
+    {previous && notice.feedback}
+    {w.error && <FocusError message={w.error} />}
   </form>;
 }

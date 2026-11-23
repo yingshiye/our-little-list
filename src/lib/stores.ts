@@ -5,14 +5,22 @@ const stores: [string[], string, Currency][] = [
   ...Object.entries({ 'bestbuy.com': 'Best Buy', 'target.com': 'Target', 'walmart.com': 'Walmart', 'costco.com': 'Costco', 'nordstrom.com': 'Nordstrom', 'sephora.com': 'Sephora', 'ulta.com': 'Ulta', 'uniqlo.com': 'Uniqlo', 'zara.com': 'Zara', 'apple.com': 'Apple' }).map(([domain, name]): [string[], string, Currency] => [[domain], name, 'USD']),
 ];
 export function extractShare(text: string) {
+  const standalone = safeUrl(text);
+  if (standalone) return { url: standalone, name: '' };
   const match = /https?:\/\/[^\s<>"'【】]+/i.exec(text);
   // Real Taobao/Tmall shares put the product name in 「…」 AFTER the link; prefer it. Otherwise use the text before the link, minus a bare platform label.
   const quoted = /[「『]([^」』]+)[」』]/.exec(text)?.[1]?.replace(/\s+/g, ' ').trim();
   const before = match ? text.slice(0, match.index).replace(/【(淘宝|天猫|京东|拼多多)】/g, ' ').replace(/[【】]/g, ' ').replace(/\s+/g, ' ').trim() : '';
-  return { url: match ? match[0].replace(/[，。；！、）)\],;!?]+$/u, '') : '', name: match ? (quoted || before) : '' };
+  const url = match && safeUrl(match[0].replace(/[，。；！、）)\],;!?]+$/u, ''));
+  return { url: url || '', name: url ? quoted || before : '' };
 }
 function httpUrl(value: string | null) {
-  try { const url = new URL(value ?? ''); return ['https:', 'http:'].includes(url.protocol) ? url : undefined; } catch { return undefined; }
+  const text = value?.trim();
+  if (!text || /[\s\\]/u.test(text)) return undefined;
+  const hasScheme = /^https?:\/\/[^/?#]/i.test(text);
+  const bareDomain = /^(?:[\p{L}\d](?:[\p{L}\d-]*[\p{L}\d])?\.)+[\p{L}](?:[\p{L}\d-]*[\p{L}\d])?(?::\d+)?(?:[/?#]|$)/u;
+  if (!hasScheme && !bareDomain.test(text)) return undefined;
+  try { return new URL(hasScheme ? text : `https://${text}`); } catch { return undefined; }
 }
 export function safeUrl(value: string | null): string | undefined {
   return httpUrl(value)?.href;

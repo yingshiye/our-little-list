@@ -8,7 +8,7 @@ const refreshEarlyMs = 60_000;
 const pageSize = 500;
 const signedCache = new Map<string, { url: string; expiresAt: number }>();
 const pendingUrls = new Map<string, Promise<string | undefined>>();
-const pendingUploads = new Map<string, Promise<unknown>>();
+const pendingWrites = new Map<string, Promise<unknown>>();
 
 export async function loadPhotos(): Promise<Photo[]> {
   const photos: Photo[] = [];
@@ -58,26 +58,26 @@ export async function deletePhotoFiles(paths: string[]) {
   }
 }
 
-export async function deletePhoto(photo: Photo) {
-  const { data, error } = await client().from('photos').delete().eq('id', photo.id).select('id').single();
+function deletePhotoRecord(id: string) {
+  return client().from('photos').delete().eq('id', id).select('id').single();
+}
+
+async function discardPhoto(photo: Photo) {
+  const { data, error } = await deletePhotoRecord(photo.id);
   if (error) throw error;
   if (!data) throw new Error('Could not delete this photo.');
   await deletePhotoFiles([photo.path_full, photo.path_thumb]);
 }
 
-export async function setMainPhoto(itemId: string, photoId: string) {
-  const { error } = await client().from('items').update({ main_photo_id: photoId }).eq('id', itemId).select('id').single();
-  if (error) throw error;
+export async function deletePhoto(photo: Photo) {
+  await withPhotoLock(photo.item_id, () => discardPhoto(photo));
 }
 
 type UploadInput = { ownerId: string; itemId: string; file: Blob };
+const onePhoto = 'One photo per item.';
+const uploadOptions = { contentType: 'image/jpeg', upsert: false };
 
 async function writePhoto({ ownerId, itemId, file }: UploadInput): Promise<Photo> {
-  const { count, error: countError } = await client().from('photos').select('id', { count: 'exact', head: true }).eq('item_id', itemId);
-  if (countError) throw countError;
-  if (count === null) throw new Error('Could not check how many photos this item has.');
-  if (count >= 10) throw new Error('Up to 10 photos per item.');
-
   const { full, thumb, width, height } = await processImage(file);
   const id = crypto.randomUUID();
   const base = `${ownerId}/${itemId}/${id}`;
@@ -85,12 +85,11 @@ async function writePhoto({ ownerId, itemId, file }: UploadInput): Promise<Photo
   const storage = bucket();
   const attemptedPaths: string[] = [];
   let insertMayHaveCommitted = false;
-  let photo: Photo;
   try {
     for (const [path, image] of [[path_full, full], [path_thumb, thumb]] as const) {
       // A request can fail after reaching Storage. These fresh paths are safe to remove.
       attemptedPaths.push(path);
-      const { error } = await storage.upload(path, image, { contentType: 'image/jpeg', upsert: false });
+      const { error } = await storage.upload(path, image, uploadOptions);
       if (error) throw error;
     }
     insertMayHaveCommitted = true;
@@ -101,7 +100,7 @@ async function writePhoto({ ownerId, itemId, file }: UploadInput): Promise<Photo
       insertMayHaveCommitted = status === 0 || status >= 500;
       throw error;
     }
-    photo = data as Photo;
+    return data as Photo;
   } catch (error) {
     if (insertMayHaveCommitted) {
       // A lost response can hide a successful insert. Remove the row before its files.
@@ -116,37 +115,124 @@ async function writePhoto({ ownerId, itemId, file }: UploadInput): Promise<Photo
     await deletePhotoFiles(attemptedPaths);
     throw error;
   }
+}
 
+async function changeMainPhoto(itemId: string, next: string | null, previous: string | null) {
+  const update = client().from('items').update({ main_photo_id: next }).eq('id', itemId);
+  const match = previous === null ? update.is('main_photo_id', null) : update.eq('main_photo_id', previous);
+  const { error } = await match.select('id').single();
+  if (error) throw error;
+}
+
+async function finishPhoto(photo: Photo, finish: () => Promise<void>) {
   try {
-    // Preserve a main photo set while this upload was in progress.
-    const { error } = await client().from('items').update({ main_photo_id: photo.id }).eq('id', itemId).is('main_photo_id', null);
-    if (error) throw error;
+    await finish();
   } catch (error) {
     try {
-      await deletePhoto(photo);
+      await discardPhoto(photo);
     } catch (cleanupError) {
-      console.warn('Could not roll back the photo after setting the main photo failed.', cleanupError);
-      throw new Error('Photo uploaded, but could not be set as main. Reload the item before retrying.');
+      console.warn('Could not roll back the new photo.', cleanupError);
+      throw new Error('Could not confirm rollback of the new photo. Reload the item before retrying.');
     }
     throw error;
   }
   return photo;
 }
 
-export async function uploadPhoto(input: UploadInput): Promise<Photo> {
-  const key = `our-little-list:photos:${input.itemId}`;
+export function uploadPhoto(input: UploadInput): Promise<Photo> {
+  return withPhotoLock(input.itemId, async () => {
+    const { count, error } = await client().from('photos').select('id', { count: 'exact', head: true }).eq('item_id', input.itemId);
+    if (error) throw error;
+    if (count === null) throw new Error('Could not check how many photos this item has.');
+    if (count >= 1) throw new Error(onePhoto);
+
+    const photo = await writePhoto(input);
+    return finishPhoto(photo, () => changeMainPhoto(input.itemId, photo.id, null));
+  });
+}
+
+export function replacePhoto(input: UploadInput & { old: Photo }): Promise<Photo> {
+  const { itemId, old } = input;
+  return withPhotoLock(itemId, async () => {
+    const { data: photos, error: photosError } = await client().from('photos').select('id').eq('item_id', itemId).limit(2);
+    if (photosError) throw photosError;
+    if (photos.length > 1) throw new Error(onePhoto);
+    if (photos[0]?.id !== old.id) throw new Error('This photo has changed. Reload the item before retrying.');
+
+    const { data: item, error: itemError } = await client().from('items').select('main_photo_id').eq('id', itemId).single();
+    if (itemError) throw itemError;
+    const photo = await writePhoto(input);
+    return finishPhoto(photo, () => switchPhoto(photo, old, item.main_photo_id));
+  });
+}
+
+async function switchPhoto(photo: Photo, old: Photo, previousMain: string | null) {
+  const { item_id: itemId } = photo;
+  const storage = bucket();
+  // Keep both originals available if storage removes only part of the batch or the row deletion fails.
+  const paths = [old.path_full, old.path_thumb];
+  const backups = await Promise.all(paths.map(async path => {
+    const { data, error } = await storage.download(path);
+    if (error) throw error;
+    return { path, image: data };
+  }));
+
+  let removalAttempted = false;
+  let rowMayHaveBeenDeleted = false;
+  try {
+    await changeMainPhoto(itemId, photo.id, previousMain);
+    removalAttempted = true;
+    const { data, error } = await storage.remove(paths);
+    if (error) throw error;
+    if (data.length !== paths.length) throw new Error('Could not remove both files for the previous photo.');
+
+    rowMayHaveBeenDeleted = true;
+    const { data: deleted, error: deleteError, status } = await deletePhotoRecord(old.id);
+    if (deleteError) {
+      rowMayHaveBeenDeleted = status === 0 || status >= 500;
+      throw deleteError;
+    }
+    if (!deleted) throw new Error('Could not delete this photo.');
+    for (const path of paths) signedCache.delete(path);
+  } catch (error) {
+    try {
+      if (removalAttempted) {
+        const restorations = await Promise.allSettled(backups.map(async ({ path, image }) => {
+          const { error } = await storage.upload(path, image, uploadOptions);
+          // A duplicate means the original survived the removal.
+          if (error && error.status !== 409 && error.statusCode !== '409' && error.statusCode !== 'Duplicate') throw error;
+        }));
+        for (const result of restorations) if (result.status === 'rejected') throw result.reason;
+      }
+      if (rowMayHaveBeenDeleted) {
+        const { error } = await client().from('photos').upsert(old, { ignoreDuplicates: true });
+        if (error) throw error;
+      }
+      // Match the new ID so a rejected or uncommitted main-photo update is harmless.
+      const { error } = await client().from('items').update({ main_photo_id: previousMain }).eq('id', itemId).eq('main_photo_id', photo.id);
+      if (error) throw error;
+    } catch (cleanupError) {
+      console.warn('Could not restore the previous photo.', cleanupError);
+      throw new Error('Could not confirm restoration of the previous photo. Reload the item before retrying.');
+    }
+    throw error;
+  }
+}
+
+async function withPhotoLock<T>(itemId: string, write: () => Promise<T>): Promise<T> {
+  const key = `our-little-list:photos:${itemId}`;
   if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(key, () => writePhoto(input));
+    return navigator.locks.request(key, write);
   }
 
-  // Serialize count and insert in browsers without Web Locks.
-  const previous = pendingUploads.get(key);
-  const upload = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() => writePhoto(input));
-  pendingUploads.set(key, upload);
+  // Serialize item photo writes in browsers without Web Locks.
+  const previous = pendingWrites.get(key);
+  const pending = (previous ? previous.catch(() => {}) : Promise.resolve()).then(write);
+  pendingWrites.set(key, pending);
   try {
-    return await upload;
+    return await pending;
   } finally {
-    if (pendingUploads.get(key) === upload) pendingUploads.delete(key);
+    if (pendingWrites.get(key) === pending) pendingWrites.delete(key);
   }
 }
 

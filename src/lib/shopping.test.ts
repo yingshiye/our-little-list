@@ -15,6 +15,27 @@ it('quick add creates and chooses its initial option', async () => { await quick
 it('rolls back quick add when option creation fails', async () => { db.responses.push({ data: { id: 'i' }, error: null }, { data: null, error: { message: 'Write denied' } }); await expect(quickAdd('l', 'u', 'Coat', emptyOption())).rejects.toThrow('Write denied'); expect(db.calls.at(-1)).toMatchObject({ table: 'items', verb: 'delete' }); });
 it('reports incomplete creation when cleanup also fails', async () => { db.responses.push({ data: { id: 'i' }, error: null }, { data: null, error: { message: 'Offline' } }, { data: null, error: { message: 'Offline' } }); await expect(quickAdd('l', 'u', 'Coat', emptyOption())).rejects.toThrow('saved incompletely'); });
 it('refreshes price_checked_at only when price or currency changes', async () => { const input = emptyOption(); const previous = { ...input, id: 'o', price_checked_at: '2020-01-01' } as Option; await saveOption('i', input, previous); expect(db.calls[0].payload).not.toHaveProperty('price_checked_at'); await saveOption('i', { ...input, price: 10 }, previous); expect(db.calls[1].payload?.price_checked_at).toBeTruthy(); await saveOption('i', { ...input, currency: 'CNY' }, previous); expect(db.calls[2].payload?.price_checked_at).toBeTruthy(); });
+it('normalizes product and map URLs as they are written', async () => {
+  await saveOption('i', { ...emptyOption(), url: 'HTTPS://WWW.Example.COM/Item?Token=AbC', map_url: 'Maps.Example.COM/Place?ID=XyZ' });
+  expect(db.calls[0].payload).toMatchObject({
+    url: 'https://www.example.com/Item?Token=AbC',
+    map_url: 'https://maps.example.com/Place?ID=XyZ',
+  });
+});
+it('normalizes a bare product link in quick add', async () => {
+  await quickAdd('l', 'u', 'Coat', { ...emptyOption(), url: 'Example.COM/Item?Token=AbC' });
+  expect(db.calls[1].payload?.url).toBe('https://example.com/Item?Token=AbC');
+});
+it('rejects invalid links before writing an option and preserves an untouched legacy value', async () => {
+  const input = { ...emptyOption(), url: 'javascript:alert(1)' };
+  await expect(saveOption('i', input)).rejects.toThrow('Enter an http(s) link.');
+  await expect(saveOption('i', { ...emptyOption(), map_url: 'not a URL' })).rejects.toThrow('Enter an http(s) map link.');
+  expect(db.calls).toHaveLength(0);
+
+  const previous = { ...input, id: 'legacy' } as Option;
+  await saveOption('i', { ...input, price: 12 }, previous);
+  expect(db.calls[0]).toMatchObject({ verb: 'update', payload: { url: input.url, price: 12 } });
+});
 it('creates an activity and the current user budget', async () => { await createList('u', { name: 'Sale', fx_cny_per_usd: 7.2, default_tax_rate: 8 }, 600); expect(db.calls[0].payload?.created_by).toBe('u'); expect(db.calls[1].payload).toMatchObject({ user_id: 'u', amount_usd: 600, list_id: 'created' }); });
 
 it.each([

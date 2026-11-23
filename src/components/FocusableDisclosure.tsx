@@ -11,7 +11,10 @@ export function FocusableDisclosure({ focusOnOpen, onExpandedChange, ref, ...pro
   const wrapper = useRef<HTMLDivElement>(null);
   const summary = () => wrapper.current?.querySelector<HTMLElement>('details > summary');
   function focusFirstField() {
-    if (focusOnOpen) wrapper.current?.querySelector<HTMLElement>(focusOnOpen)?.focus();
+    if (!focusOnOpen) return;
+    const field = wrapper.current?.querySelector<HTMLElement>(focusOnOpen);
+    field?.scrollIntoView({ block: 'nearest' });
+    field?.focus({ preventScroll: true });
   }
 
   useImperativeHandle(ref, () => ({ reveal(target) {
@@ -30,7 +33,7 @@ export function FocusableDisclosure({ focusOnOpen, onExpandedChange, ref, ...pro
     // Disclosure has updated the native panel, while aria-expanded still reflects the previous render.
     const opening = trigger.getAttribute('aria-expanded') === 'false';
     if (opening) focusFirstField();
-    else trigger.focus();
+    else trigger.focus({ preventScroll: true });
     onExpandedChange?.(opening);
-  }}><Disclosure {...props} /></div>;
+  }}><Disclosure fadeOnly={Boolean(focusOnOpen)} {...props} /></div>;
 }

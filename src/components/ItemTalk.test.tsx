@@ -94,7 +94,7 @@ function renderWithHooks(scope: HookScope, component: () => ReactNode) {
   }
 }
 
-const render = () => renderWithHooks(talk, () => ItemTalk({ itemId: 'lamp', people }));
+const render = (mode?: Parameters<typeof ItemTalk>[0]['mode']) => renderWithHooks(talk, () => ItemTalk({ itemId: 'lamp', people, mode }));
 const markup = (tree: ReactNode = render()) => renderToStaticMarkup(tree);
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
@@ -111,12 +111,12 @@ function button(label: string, tree = render()) {
   ).find(props => props['aria-label'] === label || props.children === label)!;
 }
 
-function textarea() {
-  return collect<{ value: string; onChange(e: { target: { value: string } }): void }>(render(), 'textarea')[0];
+function textarea(tree = render()) {
+  return collect<{ value: string; onChange(e: { target: { value: string } }): void }>(tree, 'textarea')[0];
 }
 
-function send() {
-  collect<{ onSubmit(e: { preventDefault(): void }): void }>(render(), 'form')[0].onSubmit({ preventDefault: vi.fn() });
+function send(tree = render()) {
+  collect<{ onSubmit(e: { preventDefault(): void }): void }>(tree, 'form')[0].onSubmit({ preventDefault: vi.fn() });
 }
 
 beforeEach(() => {
@@ -136,7 +136,7 @@ afterEach(() => {
 });
 
 it('shows both authors and literal plain text, with confirmation and deletion only on my note', async () => {
-  mocks.loadSocial.mockResolvedValue({ comments: [mine, other], reactions: [] });
+  mocks.loadSocial.mockResolvedValue({ comments: [other, mine], reactions: [] });
   mocks.deleteComment.mockResolvedValue(undefined);
   render();
   await flush();
@@ -158,6 +158,135 @@ it('shows both authors and literal plain text, with confirmation and deletion on
   expect(mocks.deleteComment).toHaveBeenCalledExactlyOnceWith(mine.id);
   expect(markup()).not.toContain('Blue');
   expect(markup()).toContain(other.body);
+});
+
+function openConfirmation(label: string) {
+  const onDelete = vi.fn();
+  const buttonLabel = label === 'store' ? 'Remove' : undefined;
+  const renderConfirm = () => renderWithHooks(confirm, () => ConfirmDelete({ label, buttonLabel, busy: false, onDelete }));
+  button(label === 'store' ? 'Remove store' : `Delete ${label}`, renderConfirm()).onClick();
+  const group = collect<{ 'aria-label': string; ref(node: unknown): void | (() => void) }>(renderConfirm(), 'div')
+    .find(props => props['aria-label'] === `Confirm ${label}`)!;
+  expect(onDelete).not.toHaveBeenCalled();
+  return group.ref;
+}
+
+it.each(['store', 'item'])('scrolls a covered %s confirmation above the composer on the next frame', label => {
+  const attach = openConfirmation(label);
+  const requestAnimationFrame = vi.fn((_callback: FrameRequestCallback) => 1);
+  const scrollBy = vi.fn();
+  const scrollIntoView = vi.fn();
+  const getBoundingClientRect = vi.fn(() => ({ bottom: 820 }));
+  attach({
+    ownerDocument: { defaultView: { requestAnimationFrame, scrollBy, innerHeight: 874 } },
+    closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ top: 764 }) }) }),
+    getBoundingClientRect,
+    scrollIntoView,
+  });
+  expect(requestAnimationFrame).toHaveBeenCalledOnce();
+  expect(getBoundingClientRect).not.toHaveBeenCalled();
+  requestAnimationFrame.mock.calls[0][0](0);
+  expect(scrollBy).toHaveBeenCalledExactlyOnceWith({ top: 72, behavior: 'instant' });
+  expect(scrollIntoView).not.toHaveBeenCalled();
+});
+
+it.each(['photo', 'activity'])('uses native nearest scrolling for a %s confirmation', label => {
+  const attach = openConfirmation(label);
+  const requestAnimationFrame = vi.fn((_callback: FrameRequestCallback) => 1);
+  const cancelAnimationFrame = vi.fn();
+  const scrollBy = vi.fn();
+  const scrollIntoView = vi.fn();
+  const cleanup = attach({
+    ownerDocument: { defaultView: { requestAnimationFrame, cancelAnimationFrame, scrollBy } },
+    closest: () => null,
+    scrollIntoView,
+  });
+  expect(scrollIntoView).not.toHaveBeenCalled();
+  requestAnimationFrame.mock.calls[0][0](0);
+  expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
+  expect(scrollBy).not.toHaveBeenCalled();
+  cleanup?.();
+  expect(cancelAnimationFrame).toHaveBeenCalledExactlyOnceWith(1);
+});
+
+it('loads counts while collapsed, opens the thread and composer, and preserves a draft across toggles', async () => {
+  mocks.loadSocial.mockResolvedValue({ comments: [mine, other], reactions: [heart] });
+  render('edit');
+  await flush();
+  const collapsed = render('edit');
+  expect(markup(collapsed)).toContain('2 notes');
+  expect(markup(collapsed)).toContain('♥ 1');
+  expect(markup(collapsed)).not.toContain('Write a note');
+
+  const chip = (tree: ReactNode) => collect<{ className?: string; 'aria-expanded'?: boolean; onClick(): void }>(tree, 'button')
+    .find(props => props.className === 'note-chip')!;
+  chip(collapsed).onClick();
+  const expanded = render('edit');
+  expect(chip(expanded)['aria-expanded']).toBe(true);
+  expect(markup(expanded)).toContain(other.body);
+  expect(markup(expanded)).toContain('aria-label="Write a note"');
+
+  textarea(expanded).onChange({ target: { value: 'I’m still thinking' } });
+  chip(expanded).onClick();
+  const closed = render('edit');
+  expect(markup(closed)).not.toContain('Write a note');
+  chip(closed).onClick();
+  expect(markup(render('edit'))).toContain('I’m still thinking');
+});
+
+it('updates the scroll clearance when the composer grows and clears it on close', () => {
+  const style = { setProperty: vi.fn(), removeProperty: vi.fn() };
+  const footer = { offsetHeight: 109, ownerDocument: { documentElement: { style } } };
+  const disconnect = vi.fn();
+  const observe = vi.fn();
+  let onResize!: () => void;
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { onResize = callback; }
+    observe = observe;
+    disconnect = disconnect;
+  });
+  vi.stubGlobal('window', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  const toggle = (tree: ReactNode) => collect<{ className?: string; onClick(): void }>(tree, 'button')
+    .find(control => control.className === 'note-chip')!.onClick();
+  const composerRef = collect<{ id?: string; ref?: { current: typeof footer | null } }>(render('edit'), 'div')
+    .find(div => div.id === 'note-composer-lamp')!.ref!;
+  composerRef.current = footer;
+  toggle(render('edit'));
+  const open = render('edit');
+  expect(observe).toHaveBeenCalledWith(footer);
+  expect(style.setProperty).toHaveBeenLastCalledWith('--note-composer-height', '109px');
+
+  footer.offsetHeight = 167;
+  onResize();
+  expect(style.setProperty).toHaveBeenLastCalledWith('--note-composer-height', '167px');
+
+  toggle(open);
+  render('edit');
+  expect(disconnect).toHaveBeenCalledOnce();
+  expect(style.removeProperty).toHaveBeenCalledWith('--note-composer-height');
+});
+
+it('scrolls to the newest note on load and send while leaving the scroll position alone on polls', async () => {
+  mocks.loadSocial.mockResolvedValue({ comments: [other, mine], reactions: [] });
+  mocks.addComment.mockResolvedValue({ ...mine, id: 'sent-note', created_at: '2026-11-22T14:00:00Z' });
+  const [list] = collect<{ ref: { current: { scrollHeight: number; scrollTop: number } | null } }>(render('chat'), 'ul');
+  const thread = { scrollHeight: 420, scrollTop: 0 };
+  list.ref.current = thread;
+  await flush();
+  render('chat');
+  expect(thread.scrollTop).toBe(420);
+
+  thread.scrollTop = 100;
+  await vi.advanceTimersByTimeAsync(30_000);
+  render('chat');
+  expect(thread.scrollTop).toBe(100);
+
+  textarea(render('chat')).onChange({ target: { value: 'One more note' } });
+  send(render('chat'));
+  await flush();
+  thread.scrollHeight = 480;
+  render('chat');
+  expect(thread.scrollTop).toBe(480);
 });
 
 it('sets aria-pressed optimistically, restores it on error, then supports changing and clearing the choice', async () => {
@@ -229,6 +358,20 @@ it('shows remaining characters after 450 and clears a draft when it is sent', as
   await flush();
   expect(textarea().value).toBe('');
   expect(markup()).toContain('Blue');
+  expect(markup()).toContain('Note sent');
+  expect(button('Send').disabled).toBe(true);
+});
+
+it('ignores submit attempts for whitespace-only and over-limit drafts', async () => {
+  render();
+  await flush();
+  for (const draft of ['', ' \n ', '字'.repeat(501)]) {
+    textarea().onChange({ target: { value: draft } });
+    expect(button('Send').disabled).toBe(true);
+    send();
+  }
+  expect(markup()).toContain('1 over the limit');
+  expect(mocks.addComment).not.toHaveBeenCalled();
 });
 
 it('refreshes after 30 seconds only while visible and preserves the draft', async () => {

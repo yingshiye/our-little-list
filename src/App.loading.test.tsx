@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   onAuthStateChange: vi.fn(),
   signOut: vi.fn(),
   loadMember: vi.fn(),
+  loadProfiles: vi.fn(),
   loadNotebook: vi.fn(),
   loadSocial: vi.fn(),
 }));
@@ -40,6 +41,12 @@ vi.mock('react', async importOriginal => {
         scope.slots[index] = typeof next === 'function' ? next(scope.slots[index]) : next;
       }];
     },
+    useRef(initial: unknown) {
+      const scope = hooks.scope;
+      if (!scope) return react.useRef(initial);
+      const index = hooks.index++;
+      return scope.slots[index] ??= { current: initial };
+    },
     useEffect(effect: Effect, deps: readonly unknown[] = []) {
       const scope = hooks.scope;
       if (!scope) return react.useEffect(effect, deps);
@@ -56,7 +63,7 @@ vi.mock('react', async importOriginal => {
 vi.mock('./lib/supabase', () => ({
   supabase: {
     auth: { getSession: mocks.getSession, onAuthStateChange: mocks.onAuthStateChange, signOut: mocks.signOut },
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: mocks.loadMember }) }) }),
+    from: (table: string) => ({ select: () => table === 'profiles' ? mocks.loadProfiles() : { eq: () => ({ maybeSingle: mocks.loadMember }) } }),
   },
 }));
 vi.mock('./lib/shopping', async importOriginal => ({
@@ -119,6 +126,7 @@ beforeEach(() => {
 afterEach(() => {
   for (const effect of scope.effects) effect?.cleanup?.();
   vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
 it.each(['resolves', 'rejects', 'stays pending'])('shows login after an invalid refresh token when local sign-out %s', async outcome => {
@@ -162,6 +170,31 @@ it.each(['session', 'account'])('shows the network error and retry when loading 
   expect(mocks.signOut).not.toHaveBeenCalled();
 });
 
+it.each(['SIGNED_IN', 'TOKEN_REFRESHED'])('keeps the loaded account visible during a same-user %s refresh', async event => {
+  const session = { user: { id: 'a' } };
+  const profile = { user_id: 'a', display_name: 'Alex', animal: 'bunny', color: '#E9A6AF' };
+  const member = { data: { user_id: 'a' }, error: null };
+  mocks.getSession.mockResolvedValue({ data: { session }, error: null });
+  mocks.loadMember.mockResolvedValue(member);
+  mocks.loadProfiles.mockResolvedValue({ data: [profile], error: null });
+  authView();
+  await flush();
+  expect(authView().state).toMatchObject({ loading: false, profile });
+
+  let rejectRefresh!: (error: Error) => void;
+  mocks.loadMember.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRefresh = reject; }));
+  const notify = mocks.onAuthStateChange.mock.calls[0][0];
+  notify(event, session);
+  await flush();
+  expect(mocks.loadMember).toHaveBeenCalledTimes(2);
+  expect(authView().state).toMatchObject({ loading: false, profile });
+  expect(authView().html).not.toContain('Opening your notebook…');
+
+  rejectRefresh(new Error('Network unavailable'));
+  await flush();
+  expect(authView().state).toMatchObject({ loading: false, profile, error: '' });
+});
+
 it('offers recovery after 10 seconds and removes it when the wishes arrive', async () => {
   let finish!: (data: NotebookData) => void;
   mocks.loadNotebook.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
@@ -182,6 +215,31 @@ it('offers recovery after 10 seconds and removes it when the wishes arrive', asy
   expect(loaded).not.toContain('This is taking longer than usual.');
   expect(loaded).not.toContain('Try again');
   expect(loaded).not.toContain('Log in again');
+});
+
+it('refreshes notebook data on tab return while keeping the current view visible', async () => {
+  const tab = Object.assign(new EventTarget(), { visibilityState: 'hidden' });
+  vi.stubGlobal('document', tab);
+  let finishRefresh!: (data: NotebookData) => void;
+  mocks.loadNotebook.mockResolvedValueOnce(emptyNotebook)
+    .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve; }));
+  notebookView();
+  await flush();
+  expect(notebookView().html).toContain('No activity yet.');
+
+  tab.visibilityState = 'visible';
+  tab.dispatchEvent(new Event('visibilitychange'));
+  await flush();
+  expect(mocks.loadNotebook).toHaveBeenCalledTimes(2);
+  const pending = notebookView().html;
+  expect(pending).toContain('No activity yet.');
+  expect(pending).not.toContain('Loading wishes…');
+
+  finishRefresh({ ...emptyNotebook, lists: [{
+    id: 'fresh', name: 'Fresh activity', created_by: 'a', created_at: '', fx_cny_per_usd: 7, default_tax_rate: 8,
+  }] });
+  await flush();
+  expect(notebookView().html).toContain('Fresh activity');
 });
 
 it('starts a new load and ignores the earlier request after trying again', async () => {

@@ -13,8 +13,8 @@ export function RouteScroll() {
     window.scrollTo(0, savedKey ? positions.get(savedKey) ?? 0 : 0);
     if (!savedKey && hash === '#price') {
       const field = document.querySelector<HTMLElement>('[name="store-price"]') ?? document.getElementById('where-to-buy');
-      field?.focus();
       field?.scrollIntoView({ block: 'center' });
+      field?.focus({ preventScroll: true });
     }
     const remember = () => positions.set(key, window.scrollY);
     window.addEventListener('scroll', remember, { passive: true });

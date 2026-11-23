@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { animate, useReducedMotion } from 'motion/react';
 import { enter } from '../motion';
 
-export function Disclosure({ initialOpen = false, className = '', summary, children }: {
+export function Disclosure({ initialOpen = false, className = '', fadeOnly = false, summary, children }: {
   initialOpen?: boolean;
   className?: string;
+  fadeOnly?: boolean;
   summary: (expanded: boolean) => ReactNode;
   children: ReactNode;
 }) {
@@ -28,7 +29,7 @@ export function Disclosure({ initialOpen = false, className = '', summary, child
       details.open = true;
       panel.inert = !opening;
       const frames = opening ? [0, 1] : [1, 0];
-      const current = animate(panel, reduced ? { opacity: frames } : { opacity: frames, scaleY: frames }, enter);
+      const current = animate(panel, reduced || fadeOnly ? { opacity: frames } : { opacity: frames, scaleY: frames }, enter);
       animation.current = current;
       void current.then(() => {
         if (animation.current === current) setOpen(opening);
