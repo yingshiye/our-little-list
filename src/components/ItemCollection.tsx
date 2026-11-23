@@ -133,7 +133,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
     return { item, optionCount: itemOptions.length, photo, priceUsd, price: chosen && priceUsd !== null ? <ItemPrice option={chosen} quantity={item.quantity} priceUsd={priceUsd} list={list} /> : null };
   }
   // Keep the thumbnail paths independent of view, sort and filters.
-  const { urls } = usePhotoUrls(rows.flatMap(({ photo }) => photo ? [photo.path_thumb] : []));
+  const { urls, loading: photoUrlsLoading } = usePhotoUrls(rows.flatMap(({ photo }) => photo ? [photo.path_thumb] : []));
   if (departing) rows.splice(departing.index, 0, displayRow(departing.item, departing.options, departing.photo));
   const visible = sortItems(filterItems(rows, filters), sort, direction);
   const visibleCount = visible.filter(({ item }) => item.id !== departing?.item.id).length;
@@ -148,7 +148,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
     const path = photo?.path_thumb;
     const url = path && urls.get(path);
     return <div className="item-thumb">
-      <PhotoImage key={`${path ?? ''}:${url ?? ''}`} path={path} url={url} name="" width={size} height={height} />
+      <PhotoImage key={`${path ?? ''}:${url ?? ''}`} path={path} url={url} urlPending={photoUrlsLoading} name="" width={size} height={height} />
     </div>;
   }
 

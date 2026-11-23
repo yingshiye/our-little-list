@@ -132,7 +132,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
   const [photoError, setPhotoError] = useState('');
   useEffect(() => { if (photoError) photoAlert.current?.focus(); }, [photoError]);
   const mainPhoto = photos.find(photo => photo.id === item.main_photo_id) ?? photos[0];
-  const { urls } = usePhotoUrls(photos.map(photo => !chat && photo.id === mainPhoto?.id ? photo.path_full : photo.path_thumb));
+  const { urls, loading: photoUrlsLoading } = usePhotoUrls(photos.map(photo => !chat && photo.id === mainPhoto?.id ? photo.path_full : photo.path_thumb));
 
   function savePhoto(file: File, old?: Photo) {
     void w.run(async () => {
@@ -182,7 +182,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
     {photoError && <ul className="photo-errors" role="alert" tabIndex={-1} ref={photoAlert}><li>{photoError}</li></ul>}
   </>;
   const detailPhoto = <>
-    <PhotoGallery item={item} mainPhoto={mainPhoto} photos={photos} urls={urls} actions={photoActions} />
+    <PhotoGallery item={item} mainPhoto={mainPhoto} photos={photos} urls={urls} loading={photoUrlsLoading} actions={photoActions} />
     {owner && photoFeedback}
   </>;
   const price = chosen && hasPrice(chosen)

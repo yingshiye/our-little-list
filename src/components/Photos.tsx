@@ -20,8 +20,8 @@ export function usePhotoUrls(paths: string[]) {
   return { urls: result?.urls ?? emptyUrls, loading: result?.request !== request };
 }
 
-export function PhotoImage({ path, url, name, width, height }: {
-  path?: string; url?: string; name: string; width: number; height: number;
+export function PhotoImage({ path, url, urlPending = false, name, width, height }: {
+  path?: string; url?: string; urlPending?: boolean; name: string; width: number; height: number;
 }) {
   const [replacement, setReplacement] = useState<string>();
   const [loadedSource, setLoadedSource] = useState<string>();
@@ -35,18 +35,21 @@ export function PhotoImage({ path, url, name, width, height }: {
   }, [source]);
 
   function reload() {
-    setFailed(true);
-    if (!path || !source || retried.current) return;
+    if (!path || !source || retried.current) {
+      setFailed(true);
+      return;
+    }
     retried.current = true;
     void signedUrls([path], source).then(urls => {
       const renewed = urls.get(path);
-      if (renewed) {
-        setReplacement(renewed);
-        setFailed(false);
-      }
-    }).catch(() => {});
+      if (renewed) setReplacement(renewed);
+      else setFailed(true);
+    }).catch(() => { setFailed(true); });
   }
-  const placeholder = <span className="photo-placeholder" aria-hidden="true" style={{ width, aspectRatio: `${width} / ${height}` }}>▧</span>;
+  const unavailable = failed || Boolean(path && !source && !urlPending);
+  const placeholder = <span className="photo-placeholder" aria-hidden="true" style={{ width, aspectRatio: `${width} / ${height}` }}>
+    {unavailable ? '▧' : null}
+  </span>;
   if (!source || failed) return placeholder;
   return <span className="photo-frame" data-loaded={loaded ? true : undefined}>
     {placeholder}
@@ -105,8 +108,8 @@ function PhotoOptions({ itemName, busy, onClose, onView, onReplace, onDelete }: 
   </dialog>;
 }
 
-export function PhotoGallery({ item, mainPhoto, photos, urls, actions }: {
-  item: Item; mainPhoto: Photo | undefined; photos: Photo[]; urls: ReadonlyMap<string, string>; actions?: PhotoActions;
+export function PhotoGallery({ item, mainPhoto, photos, urls, loading, actions }: {
+  item: Item; mainPhoto: Photo | undefined; photos: Photo[]; urls: ReadonlyMap<string, string>; loading: boolean; actions?: PhotoActions;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -131,7 +134,7 @@ export function PhotoGallery({ item, mainPhoto, photos, urls, actions }: {
         trigger.current = event.currentTarget;
         setSelection({ id: photo.id, mode: actions ? 'options' : 'viewer' });
       }}>
-      <PhotoImage key={url} path={path} url={url} name={description}
+      <PhotoImage key={url} path={path} url={url} urlPending={loading} name={description}
         width={main ? photo.width : 112} height={main ? photo.height : 112} />
     </button>;
   }

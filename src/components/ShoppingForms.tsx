@@ -90,16 +90,25 @@ export function ActivityForm({ list, budget, userId, hasActivities = false, defa
   </form>{list?.created_by === userId && <ConfirmDelete label="activity" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteList(list.id); await onDeleted?.(); }); }} />}{w.error && <FocusError message={w.error} />}</section>;
 }
 export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string; userId: string; onAdded?: (id: string) => void; refresh: () => Promise<void> }) {
-  const [name, setName] = useState(''), [url, setUrl] = useState(''), [price, setPrice] = useState(''), [currency, setCurrency] = useState<Currency>('USD'); const w = useWrite();
+  const [url, setUrl] = useState(''), [price, setPrice] = useState(''), [currency, setCurrency] = useState<Currency>('USD'); const w = useWrite();
   const notice = useFeedback();
   const nameInput = useRef<HTMLInputElement>(null);
   const committed = useRef<{ draft: string; file?: File; id: string; warning: string } | null>(null);
   const photoInput = useRef<HTMLInputElement>(null);
   const [photoWarning, setPhotoWarning] = useState('');
-  function link(text: string) { const share = extractShare(text); setUrl(text); if (share.url) { setCurrency(detectStore(share.url).currency); if (!name.trim() && share.name) setName(share.name); } }
+  function link(text: string) {
+    const share = extractShare(text);
+    setUrl(text);
+    if (!share.url) return;
+    setCurrency(detectStore(share.url).currency);
+    const field = nameInput.current;
+    if (field && !field.value.trim() && share.name) field.value = share.name;
+  }
   function submit(e: FormEvent) { e.preventDefault(); void w.run(async () => {
     notice.clear();
     setPhotoWarning('');
+    const submittedName = nameInput.current?.value ?? '';
+    const name = submittedName.trim();
     if (!name.trim()) throw new Error('Enter an item name.');
     const productUrl = extractShare(url).url;
     if (url.trim() && !productUrl) throw new Error('Enter an http(s) product link.');
@@ -124,11 +133,13 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
     committed.current = null;
     setPhotoWarning(result.warning);
     if (photoInput.current) photoInput.current.value = '';
-    setName(''); setUrl(''); setPrice(''); setCurrency('USD'); nameInput.current?.focus({ preventScroll: true });
+    const field = nameInput.current;
+    if (field && field.value === submittedName) field.value = '';
+    setUrl(''); setPrice(''); setCurrency('USD');
     onAdded?.(result.id);
-    if (!result.warning) notice.show(`Added "${Array.from(name.trim()).slice(0, 30).join('')}"`);
+    if (!result.warning) notice.show(`Added "${Array.from(name).slice(0, 30).join('')}"`);
   }); }
-  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input name="wish-name" ref={nameInput} required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="Product link or share text (optional)"><input {...linkInputProps} value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{!photoWarning && notice.feedback}{photoWarning && <FocusError message={photoWarning} />}{w.error && <FocusError message={w.error} />}</form></section>;
+  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input name="wish-name" ref={nameInput} required /></Field><Field label="Product link or share text (optional)"><input {...linkInputProps} value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{!photoWarning && notice.feedback}{photoWarning && <FocusError message={photoWarning} />}{w.error && <FocusError message={w.error} />}</form></section>;
 }
 function RadioPills<Value extends string>({ label, name, labels, selected, onChange }: {
   label: string; name: string; labels: Record<Value, string>; selected: Value; onChange: (value: Value) => void;

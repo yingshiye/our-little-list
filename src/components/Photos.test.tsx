@@ -1,7 +1,7 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { Item, Photo } from '../lib/types';
-import { PhotoGallery } from './Photos';
+import { PhotoGallery, PhotoImage } from './Photos';
 import { ConfirmDelete } from './ShoppingForms';
 
 type Scope = { state: unknown[]; refs: { current: unknown }[] };
@@ -74,7 +74,7 @@ function setup(photos = [photo], owner = true, mainPhoto = photos[0]) {
   const trigger = { focus: vi.fn() };
   const picker = { click: vi.fn() };
   const actions = { busy: false, save: vi.fn(), remove: vi.fn() };
-  const gallery = () => render(() => PhotoGallery({ item, photos, mainPhoto, urls: new Map(), actions: owner ? actions : undefined }));
+  const gallery = () => render(() => PhotoGallery({ item, photos, mainPhoto, urls: new Map(), loading: false, actions: owner ? actions : undefined }));
   function open(label = options) {
     find(gallery(), element => element.props['aria-label'] === label)!.props.onClick!({ currentTarget: trigger });
   }
@@ -96,6 +96,29 @@ function setup(photos = [photo], owner = true, mainPhoto = photos[0]) {
 
 const button = (tree: ReactNode, text: string) =>
   find(tree, element => element.type === 'button' && element.props.children === text);
+
+it('keeps the replacement photo neutral until its URL and image are ready', () => {
+  const renderGallery = testRenderer();
+  const render = testRenderer();
+  function hero(url?: string, loading = false) {
+    const gallery = renderGallery(() => PhotoGallery({ item, photos: [secondPhoto], mainPhoto: secondPhoto,
+      urls: url ? new Map([[secondPhoto.path_full, url]]) : new Map(), loading }));
+    const image = find(gallery, element => element.type === PhotoImage)!;
+    return render(() => expand(image));
+  }
+  const placeholder = (tree: ReactNode) => find(tree, element => element.props.className === 'photo-placeholder');
+  const pending = hero(undefined, true);
+  expect(placeholder(pending)?.props.children).toBeFalsy();
+  expect(find(pending, element => element.type === 'img')).toBeUndefined();
+  expect(placeholder(hero())?.props.children).toBe('▧');
+
+  const downloading = hero('/new.jpg') as Element;
+  expect(placeholder(downloading)?.props.children).toBeFalsy();
+  expect(downloading.props['data-loaded']).toBeUndefined();
+  const image = find(downloading, element => element.type === 'img')!;
+  (image.props.onLoad as () => void)();
+  expect((hero('/new.jpg') as Element).props['data-loaded']).toBe(true);
+});
 
 it.each(['Escape', 'backdrop'])('opens a labelled sheet, focuses View photo, and restores focus on %s', dismissal => {
   const gallery = setup();

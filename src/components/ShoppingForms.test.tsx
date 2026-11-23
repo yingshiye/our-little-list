@@ -1,7 +1,9 @@
-import { Children, isValidElement, type FormEvent, type ReactNode } from 'react';
+import { Children, isValidElement, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Item, List } from '../lib/types';
+import { Disclosure } from './Disclosure';
+import { FocusableDisclosure } from './FocusableDisclosure';
 
 const mock = vi.hoisted(() => ({
   state: [] as unknown[],
@@ -14,6 +16,7 @@ const mock = vi.hoisted(() => ({
   saveItem: vi.fn(),
   saveList: vi.fn(),
   saveBudget: vi.fn(),
+  animate: vi.fn(),
   effect: undefined as (() => void | (() => void)) | undefined,
 }));
 
@@ -21,10 +24,11 @@ const mock = vi.hoisted(() => ({
 vi.mock('react', async importOriginal => ({
   ...await importOriginal<typeof import('react')>(),
   useState(initial: unknown) {
+    const state = mock.state;
     const slot = mock.stateIndex++;
-    if (!(slot in mock.state)) mock.state[slot] = typeof initial === 'function' ? initial() : initial;
-    return [mock.state[slot], (value: unknown) => {
-      mock.state[slot] = typeof value === 'function' ? value(mock.state[slot]) : value;
+    if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
+    return [state[slot], (value: unknown) => {
+      state[slot] = typeof value === 'function' ? value(state[slot]) : value;
     }];
   },
   useId: () => 'test-field',
@@ -35,6 +39,12 @@ vi.mock('react', async importOriginal => ({
   useEffect(effect: () => void | (() => void)) {
     mock.effect = effect;
   },
+  useImperativeHandle: () => {},
+}));
+vi.mock('motion/react', async importOriginal => ({
+  ...await importOriginal<typeof import('motion/react')>(),
+  useReducedMotion: () => false,
+  animate: mock.animate,
 }));
 vi.mock('../lib/photos', () => ({ uploadPhoto: mock.upload }));
 vi.mock('../lib/account', () => ({ client: () => ({ from: () => ({ insert: mock.insert, delete: mock.remove }) }) }));
@@ -67,6 +77,49 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('focuses the wish name as the disclosure opens and saves every character typed immediately', async () => {
+  mock.animate.mockReturnValue(Object.assign(Promise.resolve(), { stop: vi.fn() }));
+  function mount<T>(render: () => T) {
+    mock.state = [];
+    mock.refs = [];
+    mock.stateIndex = mock.refIndex = 0;
+    return render();
+  }
+
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const form = mount(() => QuickAdd({ listId: 'activity', userId: 'owner', refresh }));
+  const name = find<{
+    name: string; ref: { current: unknown }; onChange?: (event: { target: { value: string } }) => void;
+  }>(form, 'input', props => props.name === 'wish-name')!;
+  const input = { value: '', focus: vi.fn(), scrollIntoView: vi.fn() };
+  name.ref.current = input;
+  const outer = mount(() => FocusableDisclosure({
+    focusOnOpen: '[name="wish-name"]', summary: open => open ? 'Close' : '+ Add a wish', children: form,
+  }));
+  const wrapper = find<{ children: ReactNode; ref: { current: unknown }; onClick?: (event: unknown) => void }>(outer, 'div')!;
+  const disclosure = wrapper.children;
+  if (!isValidElement<ComponentProps<typeof Disclosure>>(disclosure)) throw new Error('Expected the disclosure');
+  const panel = mount(() => Disclosure(disclosure.props));
+  const details = { open: false };
+  const trigger = { parentElement: details, contains: () => true, getAttribute: () => 'false' };
+  wrapper.ref.current = { querySelector: (selector: string) => selector === 'details > summary' ? trigger : input };
+  find<{ ref: { current: unknown } }>(panel, 'div')!.ref.current = { inert: false };
+  const toggle = find<{ onClick: (event: unknown) => void }>(panel, 'summary')!;
+
+  toggle.onClick({ preventDefault: vi.fn(), currentTarget: trigger });
+  wrapper.onClick?.({ target: trigger });
+  expect(details.open).toBe(true);
+  expect(input.focus).toHaveBeenCalledOnce();
+  for (const char of 'ZZ test 6') {
+    input.value += char;
+    name.onChange?.({ target: input });
+  }
+  find<{ onSubmit: (event: unknown) => void }>(form, 'form')!.onSubmit({ preventDefault: vi.fn() });
+  await vi.waitFor(() => expect(mock.insert).toHaveBeenCalledExactlyOnceWith({ list_id: 'activity', owner_id: 'owner', name: 'ZZ test 6' }));
+  expect(mock.animate).not.toHaveBeenCalled();
+  expect(input.scrollIntoView).not.toHaveBeenCalled();
+});
+
 it('keeps the saved quick-added item and renders the warning when its photo upload fails', async () => {
   mock.upload.mockRejectedValue(new Error('Storage unavailable'));
   const refresh = vi.fn().mockResolvedValue(undefined);
@@ -76,8 +129,8 @@ it('keeps the saved quick-added item and renders the warning when its photo uplo
   };
 
   const initial = render();
-  const name = find<{ required?: boolean; onChange: (event: { target: { value: string } }) => void }>(initial, 'input', props => !!props.required);
-  name!.onChange({ target: { value: 'Coat' } });
+  const name = find<{ name: string; ref: { current: unknown } }>(initial, 'input', props => props.name === 'wish-name');
+  name!.ref.current = { value: 'Coat' };
 
   const ready = render();
   const picker = find<{ type: string; accept: string; multiple?: boolean; ref: { current: unknown } }>(ready, 'input', props => props.type === 'file');
