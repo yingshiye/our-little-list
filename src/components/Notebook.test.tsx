@@ -12,6 +12,8 @@ const hooks = vi.hoisted(() => ({
   stateIndex: 0,
   refIndex: 0,
   saveOption: vi.fn(),
+  uploadPhoto: vi.fn(),
+  replacePhoto: vi.fn(),
 }));
 vi.mock('react', async importOriginal => {
   const actual = await importOriginal<typeof import('react')>();
@@ -59,8 +61,16 @@ vi.mock('motion/react', async importOriginal => {
     }),
   };
 });
+vi.mock('../lib/photos', async importOriginal => ({
+  ...await importOriginal<typeof import('../lib/photos')>(),
+  uploadPhoto: hooks.uploadPhoto,
+  replacePhoto: hooks.replacePhoto,
+}));
 vi.mock('../lib/supabase', () => ({ supabase: null }));
-import { BudgetPanel, ItemDetail } from './Notebook';
+import { BudgetPanel } from './Notebook';
+import { ItemDetail } from './ItemDetail';
+import { PhotoGallery, PhotoSaveFeedback } from './Photos';
+import { ItemQuickEdit } from './ItemQuickEdit';
 import { ActivityForm, OptionForm, StoreNameField } from './ShoppingForms';
 import type { Budget, Item, List, Option } from '../lib/types';
 const list = { id: 'l', name: 'Black Friday', fx_cny_per_usd: 7.2, default_tax_rate: 8, created_by: 'a' } as List;
@@ -297,8 +307,35 @@ it('places the owner photo trigger below the name and above the store details', 
 });
 it.each([[false, '/'], [true, '/partner']] as const)('renders view-only photos for owner=%s from %s', (owner, origin) => {
   const html = renderPhotoDetail(owner, [itemPhoto], origin);
-  expect(html).toContain('<h1>Coat</h1><div class="photo-gallery">');
+  expect(html).toContain('<h1>Coat</h1><div class="photo-gallery" aria-busy="true">');
   expect(html).toContain('aria-label="Photo of Coat, open viewer"');
   for (const control of ['accept="image/', 'Add photo', 'Replace photo', 'Delete photo']) expect(html).not.toContain(control);
   expect(renderPhotoDetail(owner, [], origin)).not.toContain('photo-gallery');
+});
+
+it.each([false, true])('keeps the selected file and retries an item photo write (replacement: %s)', async replacing => {
+  const write = replacing ? hooks.replacePhoto : hooks.uploadPhoto;
+  write.mockReset().mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValueOnce(undefined);
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const scope = hookScope();
+  const photos = replacing ? [itemPhoto] : [];
+  const render = () => renderWithHooks(scope, () => ItemDetail({
+    item, list, options: [], photos, owner: true, refresh, onDeleted: async () => {},
+  }));
+  const file = new File(['photo'], 'coat.png', { type: 'image/png' });
+  const photoSection = () => find(render(), type => type === ItemQuickEdit)!.afterHeading as ReactNode;
+  const gallery = () => find(photoSection(), type => type === PhotoGallery)!;
+  const { save } = gallery().actions as { save: (file: File) => void };
+  const failure = () => find(photoSection(), type => type === PhotoSaveFeedback);
+  save(file);
+  await vi.waitFor(() => expect(failure()?.error).toBe('Could not upload coat.png. Connection lost'));
+  expect(gallery().mainPhoto).toBe(replacing ? itemPhoto : undefined);
+  expect(refresh).not.toHaveBeenCalled();
+  const retry = find(PhotoSaveFeedback(failure() as Parameters<typeof PhotoSaveFeedback>[0]),
+    (type, props) => type === 'button' && props.children === 'Retry')!.onClick as () => void;
+  retry();
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  const input = { ownerId: item.owner_id, itemId: item.id, file, ...(replacing ? { old: itemPhoto } : {}) };
+  expect(write.mock.calls).toEqual([[input], [input]]);
+  expect(failure()).toBeUndefined();
 });

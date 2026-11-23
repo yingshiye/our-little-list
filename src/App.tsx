@@ -67,16 +67,17 @@ function Home() {
     <LayoutGroup><nav aria-label="Notebook pages"><NotebookTab to="/">Mine</NotebookTab><NotebookTab to="/partner">{partner}</NotebookTab><NotebookTab to="/together">Together</NotebookTab></nav></LayoutGroup>
     <main className="paper"><Notebook /></main></div>;
 }
-function OpeningNotebook() {
+function OpeningNotebook({ slow, retry }: { slow?: boolean; retry: () => void }) {
   const { pathname } = useLocation();
   return <main className="paper notebook">
-    <p role="status">Opening your notebook…</p>
+    <p role="status">{slow ? 'This is taking longer than usual.' : 'Opening your notebook…'}</p>
     <NotebookSkeleton pathname={pathname} />
+    {slow && <button onClick={retry}>Try again</button>}
   </main>;
 }
 export function AccountGuard() {
-  const { state, retry } = useAuth();
-  if (state.loading) return <OpeningNotebook />;
+  const { state, slow, retry } = useAuth();
+  if (state.loading) return <OpeningNotebook slow={slow} retry={retry} />;
   if (state.error) return <main className="paper narrow"><h1>Could not open your notebook</h1><p role="alert">{state.error}</p><button onClick={retry}>Try again</button>{state.userId && <Logout />}</main>;
   if (!state.userId) return <Login />;
   if (!state.member) return <main className="paper narrow"><h1>This account isn't on the list</h1><p>Ask the notebook owner to add your account.</p><Logout /></main>;

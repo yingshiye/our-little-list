@@ -1,13 +1,21 @@
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { Item, Photo } from '../lib/types';
-import { PhotoGallery, PhotoImage } from './Photos';
+import { PhotoGallery, PhotoImage, PhotoLoadFeedback, usePhotoUrls } from './Photos';
 import { ConfirmDelete } from './ShoppingForms';
 
-type Scope = { state: unknown[]; refs: { current: unknown }[] };
+type Effect = () => void | (() => void);
+type Scope = {
+  state: unknown[];
+  refs: { current: unknown }[];
+  effects: { deps: readonly unknown[]; cleanup?: () => void }[];
+};
 const hooks = vi.hoisted(() => ({
   scope: undefined as Scope | undefined,
   state: 0,
+  effect: 0,
+  pending: [] as Array<() => void>,
+  sign: vi.fn(),
   ref: 0,
   layout: undefined as (() => void | (() => void)) | undefined,
 }));
@@ -19,13 +27,26 @@ vi.mock('react', async importOriginal => ({
     const state = hooks.scope!.state;
     const slot = hooks.state++;
     if (!(slot in state)) state[slot] = initial;
-    return [state[slot], (value: unknown) => { state[slot] = value; }];
+    return [state[slot], (value: unknown) => { state[slot] = typeof value === 'function' ? value(state[slot]) : value; }];
   },
   useRef(initial: unknown) {
     return hooks.scope!.refs[hooks.ref++] ??= { current: initial };
   },
-  useEffect: () => {},
+  useEffect(effect: Effect, deps?: readonly unknown[]) {
+    const scope = hooks.scope!;
+    const slot = hooks.effect++;
+    const previous = scope.effects[slot];
+    if (deps && previous && deps.every((dep, i) => Object.is(dep, previous.deps[i]))) return;
+    hooks.pending.push(() => {
+      previous?.cleanup?.();
+      scope.effects[slot] = { deps: deps ?? [], cleanup: effect() || undefined };
+    });
+  },
   useLayoutEffect: (effect: () => void | (() => void)) => { hooks.layout = effect; },
+}));
+vi.mock('../lib/photos', async importOriginal => ({
+  ...await importOriginal<typeof import('../lib/photos')>(),
+  signedUrls: hooks.sign,
 }));
 vi.mock('../lib/supabase', () => ({ supabase: null }));
 
@@ -48,14 +69,26 @@ function find(tree: ReactNode, matches: (element: Element) => boolean): Element 
   }
 }
 
+const scopes: Scope[] = [];
 function testRenderer() {
-  const scope = { state: [], refs: [] };
-  return (component: () => ReactNode) => {
+  const scope: Scope = { state: [], refs: [], effects: [] };
+  scopes.push(scope);
+  return <T,>(component: () => T) => {
     hooks.scope = scope;
-    hooks.state = hooks.ref = 0;
-    return component();
+    hooks.state = hooks.ref = hooks.effect = 0;
+    const tree = component();
+    for (const effect of hooks.pending.splice(0)) effect();
+    return tree;
   };
 }
+
+afterEach(() => {
+  for (const scope of scopes.splice(0)) {
+    for (const effect of scope.effects) effect?.cleanup?.();
+  }
+  hooks.sign.mockReset();
+  vi.useRealTimers();
+});
 
 function expand(element: Element) {
   return (element.type as (props: Element['props']) => ReactNode)(element.props);
@@ -151,6 +184,7 @@ it.each(['Escape', 'backdrop'])('opens a labelled sheet, focuses View photo, and
 });
 
 it('opens the viewer from owner options or directly from a partner photo', () => {
+  hooks.sign.mockResolvedValue(new Map());
   const owner = setup();
   owner.open();
   button(owner.dialog(), 'View photo')!.props.onClick!();
@@ -204,4 +238,36 @@ it('uses the designated main photo and confirms deletion of the tapped legacy th
   gallery.confirmation().props.onClick!();
   find(gallery.confirmation(), element => element.props['aria-label'] === 'Confirm delete')!.props.onClick!();
   expect(gallery.actions.remove).toHaveBeenCalledExactlyOnceWith(photo);
+});
+
+it.each(['error', 'missing', 'slow'])('recovers when signed photo URLs are %s', async outcome => {
+  vi.useFakeTimers();
+  const path = photo.path_full;
+  if (outcome === 'error') hooks.sign.mockRejectedValueOnce(new Error('Connection lost'));
+  else if (outcome === 'missing') hooks.sign.mockResolvedValueOnce(new Map());
+  else hooks.sign.mockImplementationOnce(() => new Promise(() => {}));
+  hooks.sign.mockResolvedValueOnce(new Map([[path, '/photo.jpg']]));
+  const render = testRenderer();
+  const load = () => render(() => usePhotoUrls([path]));
+  const feedback = () => PhotoLoadFeedback(load());
+
+  expect(load().loading).toBe(true);
+  expect(button(feedback(), 'Try again')).toBeUndefined();
+  if (outcome === 'slow') {
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(button(feedback(), 'Try again')).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2);
+    expect(load()).toMatchObject({ loading: true, slow: true });
+  } else {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(load()).toMatchObject({ loading: false, failed: true });
+    expect(find(feedback(), element => element.props.children === 'Could not load photos.')).toBeDefined();
+  }
+
+  button(feedback(), 'Try again')!.props.onClick!();
+  expect(load().loading).toBe(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(load()).toMatchObject({ loading: false, failed: false, urls: new Map([[path, '/photo.jpg']]) });
+  expect(button(feedback(), 'Try again')).toBeUndefined();
+  expect(hooks.sign).toHaveBeenLastCalledWith([path], undefined, true);
 });

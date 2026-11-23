@@ -406,3 +406,22 @@ it('discards a pending poll response that started before a write', async () => {
   await flush();
   expect(markup()).toContain('Blue');
 });
+
+it.each(['slow', 'failed'])('offers a retry when the notes request is %s', async outcome => {
+  if (outcome === 'slow') mocks.loadSocial.mockImplementationOnce(() => new Promise(() => {}));
+  else mocks.loadSocial.mockRejectedValueOnce(new Error('Connection lost'));
+  mocks.loadSocial.mockResolvedValueOnce({ comments: [other], reactions: [] });
+  expect(markup()).toContain('aria-busy="true"');
+  if (outcome === 'slow') {
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(markup()).toContain('Notes are taking longer than usual.');
+  } else {
+    await flush();
+    expect(markup()).toContain('Could not load notes and reactions.');
+  }
+  button('Try again').onClick();
+  render();
+  await flush();
+  expect(markup()).toContain('Looks nice');
+  expect(markup()).not.toContain('Try again');
+});

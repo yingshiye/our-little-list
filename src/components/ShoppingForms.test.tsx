@@ -46,7 +46,10 @@ vi.mock('motion/react', async importOriginal => ({
   useReducedMotion: () => false,
   animate: mock.animate,
 }));
-vi.mock('../lib/photos', () => ({ uploadPhoto: mock.upload }));
+vi.mock('../lib/photos', async importOriginal => ({
+  ...await importOriginal<typeof import('../lib/photos')>(),
+  uploadPhoto: mock.upload,
+}));
 vi.mock('../lib/account', () => ({ client: () => ({ from: () => ({ insert: mock.insert, delete: mock.remove }) }) }));
 vi.mock('../lib/shopping', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/shopping')>(),
@@ -120,9 +123,14 @@ it('focuses the wish name as the disclosure opens and saves every character type
   expect(input.scrollIntoView).not.toHaveBeenCalled();
 });
 
-it('keeps the saved quick-added item and renders the warning when its photo upload fails', async () => {
-  mock.upload.mockRejectedValue(new Error('Storage unavailable'));
+it.each([false, true])('keeps the quick-add draft and photo and retries successfully (delayed rollback: %s)', async delayed => {
+  mock.upload.mockRejectedValueOnce(new Error('Storage unavailable')).mockResolvedValueOnce(undefined);
+  const removeItem = vi.fn().mockResolvedValue({ error: null });
+  if (delayed) removeItem.mockRejectedValueOnce(new Error('Connection lost during cleanup'));
+  mock.remove.mockReturnValue({ eq: removeItem });
   const refresh = vi.fn().mockResolvedValue(undefined);
+  const online = { onLine: false };
+  vi.stubGlobal('navigator', online);
   const render = () => {
     mock.stateIndex = mock.refIndex = 0;
     return QuickAdd({ listId: 'activity', userId: 'owner', refresh });
@@ -130,28 +138,47 @@ it('keeps the saved quick-added item and renders the warning when its photo uplo
 
   const initial = render();
   const name = find<{ name: string; ref: { current: unknown } }>(initial, 'input', props => props.name === 'wish-name');
-  name!.ref.current = { value: 'Coat' };
+  const draft = { value: 'Coat' };
+  name!.ref.current = draft;
 
-  const ready = render();
-  const picker = find<{ type: string; accept: string; multiple?: boolean; ref: { current: unknown } }>(ready, 'input', props => props.type === 'file');
+  const picker = find<{ type: string; accept: string; multiple?: boolean; ref: { current: unknown }; onChange: (event: unknown) => void }>(
+    initial, 'input', props => props.type === 'file',
+  );
   expect(picker?.accept).toBe('image/*');
   expect(picker?.multiple).toBeUndefined();
-  const file = new Blob(['a photo'], { type: 'image/png' });
+  const file = new File(['a photo'], 'coat.png', { type: 'image/png' });
   const input = { files: [file], value: 'coat.png' };
   picker!.ref.current = input;
+  picker!.onChange({ currentTarget: input });
 
-  const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(ready, 'form')!;
+  const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!;
   const event = { preventDefault: vi.fn() } as unknown as FormEvent;
   onSubmit(event);
   onSubmit(event);
-  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(renderToStaticMarkup(render())).toContain(delayed
+    ? 'Could not upload the photo or undo the add.'
+    : 'Could not upload the photo.'));
 
   expect(mock.insert).toHaveBeenCalledExactlyOnceWith({ list_id: 'activity', owner_id: 'owner', name: 'Coat' });
   expect(mock.upload).toHaveBeenCalledExactlyOnceWith({ ownerId: 'owner', itemId: 'new-item', file });
   expect(mock.insert.mock.invocationCallOrder[0]).toBeLessThan(mock.upload.mock.invocationCallOrder[0]);
-  expect(mock.remove).not.toHaveBeenCalled();
+  expect(removeItem).toHaveBeenCalledExactlyOnceWith('id', 'new-item');
+  expect(refresh).not.toHaveBeenCalled();
+  expect(input.value).toBe('coat.png');
+  expect(draft.value).toBe('Coat');
+  expect(renderToStaticMarkup(render())).toContain('You appear to be offline.');
+
+  online.onLine = true;
+  expect(find<{ type: string; children: string }>(render(), 'button', props => props.children === 'Retry')?.type).toBe('submit');
+  find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!.onSubmit(event);
+  await vi.waitFor(() => expect(renderToStaticMarkup(render())).toContain('Added &quot;Coat&quot;'));
+  expect(mock.insert).toHaveBeenCalledTimes(2);
+  expect(removeItem).toHaveBeenCalledTimes(delayed ? 2 : 1);
+  expect(removeItem.mock.invocationCallOrder.at(-1)).toBeLessThan(mock.insert.mock.invocationCallOrder[1]);
+  expect(mock.upload).toHaveBeenLastCalledWith({ ownerId: 'owner', itemId: 'new-item', file });
+  expect(refresh).toHaveBeenCalledOnce();
   expect(input.value).toBe('');
-  expect(renderToStaticMarkup(render())).toContain('Saved, but the photo didn&#x27;t upload. Add it from the details page.');
+  expect(draft.value).toBe('');
 });
 
 it('confirms successful activity settings saves for three seconds and reports save failures', async () => {

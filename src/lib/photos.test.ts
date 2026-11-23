@@ -60,6 +60,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('uploadPhoto', () => {
@@ -118,6 +119,23 @@ describe('uploadPhoto', () => {
     await expect(uploadPhoto(input)).rejects.toEqual(denied);
     expect(mocks.remove).toHaveBeenCalledExactlyOnceWith([fullPath, thumbPath]);
     expect(mocks.from).toHaveBeenCalledTimes(1);
+  });
+
+  it('cleans up both attempted paths before retrying an upload interrupted by a lost connection', async () => {
+    query({ count: 0, error: null });
+    mocks.upload.mockResolvedValueOnce({ error: null }).mockRejectedValueOnce(new Error('Offline'));
+    mocks.remove.mockRejectedValueOnce(new Error('Offline'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(uploadPhoto(input)).rejects.toThrow('Offline');
+    expect(warn).toHaveBeenCalledOnce();
+
+    query({ count: 0, error: null });
+    query({ data: photo, error: null });
+    query({ error: null });
+    await expect(uploadPhoto(input)).resolves.toEqual(photo);
+    expect(mocks.remove.mock.calls).toEqual([[[fullPath, thumbPath]], [[fullPath, thumbPath]]]);
+    expect(mocks.remove.mock.invocationCallOrder[1]).toBeLessThan(mocks.upload.mock.invocationCallOrder[2]);
+    expect(mocks.processImage.mock.calls).toEqual([[file], [file]]);
   });
 
   it('cleans up both files when the photo insert is rejected', async () => {
@@ -201,6 +219,23 @@ describe('replacePhoto', () => {
     expect(mocks.remove).toHaveBeenCalledExactlyOnceWith([fullPath, thumbPath]);
   });
 
+  it('keeps the old photo through a failed new upload and succeeds on retry', async () => {
+    query({ data: [{ id: oldId }], error: null });
+    query({ data: { main_photo_id: oldId }, error: null });
+    mocks.upload.mockResolvedValueOnce({ error: null }).mockRejectedValueOnce(new Error('Offline'));
+    await expect(replace()).rejects.toThrow('Offline');
+    expect(mocks.remove).toHaveBeenCalledExactlyOnceWith([fullPath, thumbPath]);
+    expect(mocks.download).not.toHaveBeenCalled();
+
+    existingPhoto();
+    query({ data: photo, error: null });
+    query({ data: { id: itemId }, error: null });
+    query({ data: { id: oldId }, error: null });
+    await expect(replace()).resolves.toEqual(photo);
+    expect(mocks.remove.mock.calls).toEqual([[[fullPath, thumbPath]], [oldPaths]]);
+    expect(mocks.processImage.mock.calls).toEqual([[file], [file]]);
+  });
+
   it('discards the new row and files when setting the replacement as main fails', async () => {
     existingPhoto(null);
     query({ data: photo, error: null });
@@ -248,6 +283,35 @@ describe('replacePhoto', () => {
     expect(restoreMain.update).toHaveBeenCalledExactlyOnceWith({ main_photo_id: oldId });
     expect(discard.eq).toHaveBeenCalledExactlyOnceWith('id', photoId);
     expect(mocks.remove.mock.calls).toEqual([[oldPaths], [[fullPath, thumbPath]]]);
+  });
+
+  it('finishes restoring the original on reconnect before discarding the replacement', async () => {
+    const browser = new EventTarget();
+    vi.stubGlobal('window', browser);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    existingPhoto();
+    query({ data: photo, error: null });
+    query({ data: { id: itemId }, error: null });
+    const restore = query({ error: null });
+    const discard = query({ error: null });
+    const offline = new Error('Offline');
+    mocks.remove.mockRejectedValueOnce(offline);
+    mocks.upload
+      .mockResolvedValueOnce({ error: null })
+      .mockResolvedValueOnce({ error: null })
+      .mockRejectedValueOnce(offline)
+      .mockRejectedValueOnce(offline);
+
+    await expect(replace()).rejects.toThrow('Offline');
+    expect(restore.update).not.toHaveBeenCalled();
+    expect(discard.delete).not.toHaveBeenCalled();
+
+    browser.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(mocks.remove).toHaveBeenCalledTimes(2));
+    expect(mocks.upload.mock.calls.slice(-2).map(([path]) => path)).toEqual(oldPaths);
+    expect(restore.update).toHaveBeenCalledExactlyOnceWith({ main_photo_id: oldId });
+    expect(discard.eq).toHaveBeenCalledExactlyOnceWith('id', photoId);
+    expect(mocks.remove).toHaveBeenLastCalledWith([fullPath, thumbPath]);
   });
 
   it('rejects replacement when the item still has several legacy photos', async () => {
@@ -344,6 +408,20 @@ describe('signedUrls', () => {
     const [retry, simultaneous] = await Promise.all([signedUrls([path], original), signedUrls([path], original)]);
     expect(retry.get(path)).not.toBe(original);
     expect(simultaneous).toEqual(retry);
+    expect(mocks.sign).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts a fresh signing request on retry and keeps the newer result if the old one arrives late', async () => {
+    const path = 'slow/attempt-thumb.jpg';
+    let finish!: (result: unknown) => void;
+    mocks.sign.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce({ data: [{ path, signedUrl: 'fresh' }], error: null });
+    const first = signedUrls([path]);
+    const second = signedUrls([path], undefined, true);
+    await expect(second).resolves.toEqual(new Map([[path, 'fresh']]));
+    finish({ data: [{ path, signedUrl: 'stale' }], error: null });
+    await first;
+    await expect(signedUrls([path])).resolves.toEqual(new Map([[path, 'fresh']]));
     expect(mocks.sign).toHaveBeenCalledTimes(2);
   });
 

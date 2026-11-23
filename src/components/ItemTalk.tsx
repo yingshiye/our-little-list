@@ -7,6 +7,7 @@ import type { Profile, Reaction } from '../lib/types';
 import { FocusError, useFeedback } from './Feedback';
 import { Avatar, defaultColors } from './Avatar';
 import { ConfirmDelete, useWrite } from './ShoppingForms';
+import { useSlowLoad } from './Loading';
 
 type Person = Pick<Profile, 'user_id' | 'display_name' | 'animal' | 'color'>;
 export type SocialPeople = { me: Person; partner: Person };
@@ -32,6 +33,9 @@ export function ItemTalk({ itemId, people, mode = 'partner', onDeleted, children
   const myId = people.me.user_id;
   const [data, setData] = useState<SocialData | null>(null);
   const [loadError, setLoadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const loading = !data && !loadError;
+  const slow = useSlowLoad(loading, attempt);
   const [warning, setWarning] = useState('');
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -63,7 +67,7 @@ export function ItemTalk({ itemId, people, mode = 'partner', onDeleted, children
         });
         setLoadError('');
       } catch {
-        if (active && version === revision.current) setLoadError('Could not load notes and reactions. We’ll try again shortly.');
+        if (active && version === revision.current) setLoadError('Could not load notes and reactions.');
       } finally {
         reading = false;
       }
@@ -77,7 +81,7 @@ export function ItemTalk({ itemId, people, mode = 'partner', onDeleted, children
       active = false;
       clearInterval(timer);
     };
-  }, [itemId, myId]);
+  }, [itemId, myId, attempt]);
 
   const loaded = data !== null;
   useEffect(() => {
@@ -199,7 +203,11 @@ export function ItemTalk({ itemId, people, mode = 'partner', onDeleted, children
       <div id={threadId} hidden={!open}>
         {open && <>
           {loadError && <p role="status">{loadError}</p>}
-          {!data && !loadError && <p role="status">Opening notes…</p>}
+          {loading && <>
+            <p role="status">{slow ? 'Notes are taking longer than usual.' : 'Opening notes…'}</p>
+            <div aria-busy="true"><div className="skeleton-block skeleton-line" aria-hidden="true" /></div>
+          </>}
+          {(loadError || slow) && <button type="button" onClick={() => { setLoadError(''); setAttempt(n => n + 1); }}>Try again</button>}
           {data && comments.length === 0 && <p>No notes yet. Say hi.</p>}
           <ul className="comment-list" ref={thread} tabIndex={comments.length ? 0 : undefined} aria-label="Notes">
             <AnimatePresence mode="popLayout">

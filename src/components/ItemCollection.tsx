@@ -12,7 +12,7 @@ import { Icon } from './Feedback';
 import { Avatar } from './Avatar';
 import { RollingCount } from './MotionFeedback';
 import type { SocialPeople } from './ItemTalk';
-import { PhotoImage, usePhotoUrls } from './Photos';
+import { PhotoImage, PhotoLoadFeedback, usePhotoUrls } from './Photos';
 import { ItemPrice } from './ItemPrice';
 import { WishInitial } from './WishInitial';
 
@@ -133,7 +133,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
     return { item, optionCount: itemOptions.length, photo, priceUsd, price: chosen && priceUsd !== null ? <ItemPrice option={chosen} quantity={item.quantity} priceUsd={priceUsd} list={list} /> : null };
   }
   // Keep the thumbnail paths independent of view, sort and filters.
-  const { urls, loading: photoUrlsLoading } = usePhotoUrls(rows.flatMap(({ photo }) => photo ? [photo.path_thumb] : []));
+  const photoLoad = usePhotoUrls(rows.flatMap(({ photo }) => photo ? [photo.path_thumb] : []));
   if (departing) rows.splice(departing.index, 0, displayRow(departing.item, departing.options, departing.photo));
   const visible = sortItems(filterItems(rows, filters), sort, direction);
   const visibleCount = visible.filter(({ item }) => item.id !== departing?.item.id).length;
@@ -146,9 +146,9 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
 
   function thumbnail(photo: Photo | undefined, size: number, height = size) {
     const path = photo?.path_thumb;
-    const url = path && urls.get(path);
-    return <div className="item-thumb">
-      <PhotoImage key={`${path ?? ''}:${url ?? ''}`} path={path} url={url} urlPending={photoUrlsLoading} name="" width={size} height={height} />
+    const url = path && photoLoad.urls.get(path);
+    return <div className="item-thumb" aria-busy={path && photoLoad.loading ? true : undefined}>
+      <PhotoImage key={`${path ?? ''}:${url ?? ''}`} path={path} url={url} urlPending={photoLoad.loading} name="" width={size} height={height} />
     </div>;
   }
 
@@ -188,6 +188,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
   }
 
   return <section className="item-collection" aria-label="Wishes">
+    <PhotoLoadFeedback {...photoLoad} />
     <div className="collection-toolbar">
       <div className="collection-views" role="group" aria-label="View">
         <button type="button" aria-pressed={view === 'cards'} onClick={() => changePreferences({ view: 'cards' })}>Cards</button>

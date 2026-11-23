@@ -4,7 +4,7 @@ import { priorities, statuses } from './ItemLabels';
 import { WritingControl } from './MotionFeedback';
 import type { Budget, Currency, Item, List, Option } from '../lib/types';
 import { uploadPhoto } from '../lib/photos';
-import { createList, deleteList, emptyOption, errorMessage, quickAdd, saveBudget, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
+import { createList, deleteList, emptyOption, errorMessage, quickAdd, rollBackQuickAdd, saveBudget, saveErrorMessage, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
 import { detectStore, extractShare, formatStoreShipping, latestStoreOption, prefillStore, storeNames } from '../lib/stores';
 export function useWrite() {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -13,7 +13,7 @@ export function useWrite() {
     if (writing.current) return;
     writing.current = true;
     setBusy(true); setError('');
-    try { await action(); } catch (e) { setError(errorMessage(e)); } finally { writing.current = false; setBusy(false); }
+    try { await action(); } catch (e) { setError(saveErrorMessage(e)); } finally { writing.current = false; setBusy(false); }
   }
   return { busy, error, run, clearError: () => setError('') };
 }
@@ -93,9 +93,10 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
   const [url, setUrl] = useState(''), [price, setPrice] = useState(''), [currency, setCurrency] = useState<Currency>('USD'); const w = useWrite();
   const notice = useFeedback();
   const nameInput = useRef<HTMLInputElement>(null);
-  const committed = useRef<{ draft: string; file?: File; id: string; warning: string } | null>(null);
+  const committed = useRef<{ id: string; needsRollback: boolean } | null>(null);
+  const [file, setFile] = useState<File>();
   const photoInput = useRef<HTMLInputElement>(null);
-  const [photoWarning, setPhotoWarning] = useState('');
+  const locked = w.busy || Boolean(committed.current && !committed.current.needsRollback);
   function link(text: string) {
     const share = extractShare(text);
     setUrl(text);
@@ -104,43 +105,63 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
     const field = nameInput.current;
     if (field && !field.value.trim() && share.name) field.value = share.name;
   }
-  function submit(e: FormEvent) { e.preventDefault(); void w.run(async () => {
-    notice.clear();
-    setPhotoWarning('');
-    const submittedName = nameInput.current?.value ?? '';
-    const name = submittedName.trim();
-    if (!name.trim()) throw new Error('Enter an item name.');
-    const productUrl = extractShare(url).url;
-    if (url.trim() && !productUrl) throw new Error('Enter an http(s) product link.');
-    const file = photoInput.current?.files?.[0];
-    const draft = JSON.stringify([name, productUrl, price, currency]);
-    // A refresh can fail after the insert has committed. Retry that read without adding a second wish.
-    if (committed.current?.draft !== draft || committed.current.file !== file) {
-      const option = productUrl || price !== '' ? { ...emptyOption(), ...detectStore(productUrl), url: productUrl || null, price: price === '' ? 0 : Number(price), currency } : undefined;
-      const item = await quickAdd(listId, userId, name, option);
-      const result = { draft, file, id: item.id, warning: '' };
-      committed.current = result;
-      if (file) {
-        try {
-          await uploadPhoto({ ownerId: userId, itemId: item.id, file });
-        } catch (error) {
-          result.warning = `Saved, but the photo didn't upload. Add it from the details page. ${errorMessage(error)}`;
+  function save() {
+    void w.run(async () => {
+      notice.clear();
+      const name = nameInput.current?.value.trim() ?? '';
+      if (!name) throw new Error('Enter an item name.');
+      const productUrl = extractShare(url).url;
+      if (url.trim() && !productUrl) throw new Error('Enter an http(s) product link.');
+      if (committed.current?.needsRollback) {
+        await rollBackQuickAdd(committed.current.id);
+        committed.current = null;
+      }
+      // A retry after a failed refresh must only repeat the read.
+      if (!committed.current) {
+        const option = productUrl || price !== '' ? { ...emptyOption(), ...detectStore(productUrl), url: productUrl || null, price: price === '' ? 0 : Number(price), currency } : undefined;
+        const item = await quickAdd(listId, userId, name, option);
+        committed.current = { id: item.id, needsRollback: false };
+        if (file) {
+          try {
+            await uploadPhoto({ ownerId: userId, itemId: item.id, file });
+          } catch (error) {
+            committed.current.needsRollback = true;
+            try {
+              await rollBackQuickAdd(item.id);
+              committed.current = null;
+            } catch (cleanupError) {
+              throw new Error(`Could not upload the photo or undo the add. ${errorMessage(cleanupError)}`);
+            }
+            throw new Error(`Could not upload the photo. ${errorMessage(error)}`);
+          }
         }
       }
-    }
-    const result = committed.current;
-    await refresh();
-    committed.current = null;
-    setPhotoWarning(result.warning);
-    if (photoInput.current) photoInput.current.value = '';
-    const field = nameInput.current;
-    if (field && field.value === submittedName) field.value = '';
-    setUrl(''); setPrice(''); setCurrency('USD');
-    onAdded?.(result.id);
-    if (!result.warning) notice.show(`Added "${Array.from(name).slice(0, 30).join('')}"`);
-  }); }
-  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2><form onSubmit={submit}><Field label="Item name"><input name="wish-name" ref={nameInput} required /></Field><Field label="Product link or share text (optional)"><input {...linkInputProps} value={url} onChange={e => link(e.target.value)} /></Field><div className="form-row"><Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} onChange={e => setPrice(e.target.value)} /></Field><Field label="Currency"><select value={currency} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field></div><p className="hint">A link without a price starts at 0. Add its price in the details.</p><Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={w.busy} /></Field><WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{!photoWarning && notice.feedback}{photoWarning && <FocusError message={photoWarning} />}{w.error && <FocusError message={w.error} />}</form></section>;
+      const { id } = committed.current;
+      await refresh();
+      committed.current = null;
+      if (photoInput.current) photoInput.current.value = '';
+      if (nameInput.current) nameInput.current.value = '';
+      setFile(undefined); setUrl(''); setPrice(''); setCurrency('USD');
+      onAdded?.(id);
+      notice.show(`Added "${Array.from(name).slice(0, 30).join('')}"`);
+    });
+  }
+  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2>
+    <form onSubmit={event => { event.preventDefault(); save(); }}>
+      <Field label="Item name"><input name="wish-name" ref={nameInput} required disabled={locked} /></Field>
+      <Field label="Product link or share text (optional)"><input {...linkInputProps} value={url} disabled={locked} onChange={e => link(e.target.value)} /></Field>
+      <div className="form-row">
+        <Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} disabled={locked} onChange={e => setPrice(e.target.value)} /></Field>
+        <Field label="Currency"><select value={currency} disabled={locked} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field>
+      </div>
+      <p className="hint">A link without a price starts at 0. Add its price in the details.</p>
+      <Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={locked} onChange={e => setFile(e.currentTarget.files?.[0])} /></Field>
+      <WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{notice.feedback}
+      {w.error && <><FocusError message={w.error} />{file && <button type="submit">Retry</button>}</>}
+    </form>
+  </section>;
 }
+
 function RadioPills<Value extends string>({ label, name, labels, selected, onChange }: {
   label: string; name: string; labels: Record<Value, string>; selected: Value; onChange: (value: Value) => void;
 }) {

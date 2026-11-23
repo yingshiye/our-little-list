@@ -2,22 +2,54 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { signedUrls } from '../lib/photos';
 import type { Item, Photo } from '../lib/types';
 import { ConfirmDelete } from './ShoppingForms';
+import { FocusError } from './Feedback';
+import { useSlowLoad } from './Loading';
 
 const emptyUrls: ReadonlyMap<string, string> = new Map();
 
 export function usePhotoUrls(paths: string[]) {
   const request = JSON.stringify(paths);
-  const [result, setResult] = useState<{ request: string; urls: ReadonlyMap<string, string> }>();
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState<{ request: string; attempt: number; urls: ReadonlyMap<string, string>; failed: boolean }>();
+  const loading = paths.length > 0 && (result?.request !== request || result.attempt !== attempt);
+  const slow = useSlowLoad(loading, `${request}:${attempt}`);
   useEffect(() => {
+    const requested = JSON.parse(request) as string[];
+    if (!requested.length) return;
     let active = true;
-    void signedUrls(JSON.parse(request) as string[]).then(urls => {
-      if (active) setResult({ request, urls });
+    void signedUrls(requested, undefined, attempt > 0).then(urls => {
+      if (active) setResult({ request, attempt, urls, failed: requested.some(path => !urls.has(path)) });
     }).catch(() => {
-      if (active) setResult({ request, urls: emptyUrls });
+      if (active) setResult(previous => ({
+        request, attempt, urls: previous?.request === request ? previous.urls : emptyUrls, failed: true,
+      }));
     });
     return () => { active = false; };
-  }, [request]);
-  return { urls: result?.urls ?? emptyUrls, loading: result?.request !== request };
+  }, [request, attempt]);
+  return {
+    urls: result?.urls ?? emptyUrls,
+    loading,
+    failed: paths.length > 0 && !loading && Boolean(result?.failed),
+    slow,
+    retry: () => setAttempt(n => n + 1),
+  };
+}
+
+export function PhotoLoadFeedback({ loading, failed, slow, retry }: ReturnType<typeof usePhotoUrls>) {
+  return <>
+    {loading && <p role="status" className={slow ? undefined : 'visually-hidden'}>
+      {slow ? 'Photos are taking longer than usual.' : 'Loading photos…'}
+    </p>}
+    {failed && <p role="status">Could not load photos.</p>}
+    {(failed || slow) && <button type="button" onClick={retry}>Try again</button>}
+  </>;
+}
+
+export function PhotoSaveFeedback({ error, retry }: { error: string; retry: () => void }) {
+  return <div className="photo-errors">
+    <FocusError message={error} />
+    <button type="button" onClick={retry}>Retry</button>
+  </div>;
 }
 
 export function PhotoImage({ path, url, urlPending = false, name, width, height }: {
@@ -60,17 +92,18 @@ export function PhotoImage({ path, url, urlPending = false, name, width, height 
 
 function PhotoViewer({ itemName, photo, onClose }: { itemName: string; photo: Photo; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const { urls, loading } = usePhotoUrls([photo.path_full]);
+  const load = usePhotoUrls([photo.path_full]);
   useEffect(() => {
     const element = dialog.current;
     if (element && !element.open) element.showModal();
   }, []);
-  const url = urls.get(photo.path_full);
+  const url = load.urls.get(photo.path_full);
   return <dialog ref={dialog} className="photo-viewer" aria-label={`Photo of ${itemName}`} onClose={onClose}>
     <form method="dialog"><button autoFocus>Close photo</button></form>
-    {loading ? <p role="status">Loading photo…</p> : url
-      ? <PhotoImage key={url} path={photo.path_full} url={url} name={itemName} width={photo.width} height={photo.height} />
-      : <p>Photo unavailable.</p>}
+    <span aria-busy={load.loading || undefined}>
+      <PhotoImage key={url} path={photo.path_full} url={url} urlPending={load.loading} name={itemName} width={photo.width} height={photo.height} />
+    </span>
+    <PhotoLoadFeedback {...load} />
   </dialog>;
 }
 
@@ -141,7 +174,7 @@ export function PhotoGallery({ item, mainPhoto, photos, urls, loading, actions }
 
   if (!mainPhoto && !actions) return null;
   const remaining = photos.filter(photo => photo.id !== mainPhoto?.id);
-  return <div className="photo-gallery">
+  return <div className="photo-gallery" aria-busy={loading || undefined}>
     {mainPhoto ? photoButton(mainPhoto, true, `Photo of ${item.name}`)
       : <button className="photo-add" type="button" disabled={actions?.busy} onClick={pick}>Add photo</button>}
     {remaining.length > 0 && <ul className="photo-thumbnails">

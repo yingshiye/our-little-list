@@ -1,10 +1,16 @@
 import { client } from './account';
-import { deletePhotoFiles, findPhotoPaths, loadPhotos } from './photos';
+import { deletePhotoFiles, findPhotoPaths, loadPhotos, retryPhotoCleanup } from './photos';
 import { extractShare, safeUrl } from './stores';
 import type { Budget, Item, List, Option, Photo } from './types';
 export type NotebookData = { lists: List[]; budgets: Budget[]; items: Item[]; options: Option[]; photos: Photo[] };
 export function errorMessage(error: unknown) {
   return error && typeof error === 'object' && 'message' in error ? String(error.message) : 'Could not save your changes. Please try again.';
+}
+export function saveErrorMessage(error: unknown) {
+  const message = errorMessage(error);
+  return typeof navigator !== 'undefined' && navigator.onLine === false
+    ? `You appear to be offline. ${message}`
+    : message;
 }
 function check(error: unknown) { if (error) throw new Error(errorMessage(error)); }
 export async function loadNotebook(): Promise<NotebookData> {
@@ -78,6 +84,31 @@ export async function quickAdd(listId: string, ownerId: string, name: string, op
   }
   return data as Item;
 }
+const quickAddRollbacks = new Map<string, () => Promise<void>>();
+
+export function rollBackQuickAdd(itemId: string) {
+  const existing = quickAddRollbacks.get(itemId);
+  if (existing) return existing();
+  let pending: Promise<void> | undefined;
+
+  async function undo() {
+    await retryPhotoCleanup(itemId);
+    const { error } = await client().from('items').delete().eq('id', itemId);
+    check(error);
+    quickAddRollbacks.delete(itemId);
+    if (typeof window !== 'undefined') window.removeEventListener('online', whenOnline);
+  }
+  function retry() {
+    return pending ??= undo().finally(() => { pending = undefined; });
+  }
+  function whenOnline() {
+    void retry().catch(() => {});
+  }
+  quickAddRollbacks.set(itemId, retry);
+  if (typeof window !== 'undefined') window.addEventListener('online', whenOnline);
+  return retry();
+}
+
 export function emptyOption(): OptionInput {
   return { variant: null, store: null, price: 0, currency: 'USD', url: null, channel: 'online', address: null, map_url: null, hours_note: null, tax_rate: null, shipping_amount: null, shipping_currency: null };
 }

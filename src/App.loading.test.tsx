@@ -88,17 +88,20 @@ function renderWithHooks(component: () => ReactNode) {
 }
 function authView() {
   const tree = renderWithHooks(() => AuthProvider({ children: <AccountGuard /> }));
-  if (!isValidElement<{ value: { state: typeof initialAuth } }>(tree)) throw new Error('Expected the auth provider');
-  return { state: tree.props.value.state, html: renderToStaticMarkup(<MemoryRouter>{tree}</MemoryRouter>) };
+  if (!isValidElement<{ value: { state: typeof initialAuth; retry: () => void } }>(tree)) throw new Error('Expected the auth provider');
+  return { ...tree.props.value, html: renderToStaticMarkup(<MemoryRouter>{tree}</MemoryRouter>) };
 }
-function notebookView() {
+function notebookView(pathname = '/partner') {
   let tree: ReactNode;
   function NotebookProbe() {
     tree = renderWithHooks(Notebook);
     return tree;
   }
-  const html = renderToStaticMarkup(<MemoryRouter initialEntries={['/partner']}><AuthContext.Provider value={{
-    state: { ...initialAuth, loading: false, member: true, userId: 'a' },
+  const html = renderToStaticMarkup(<MemoryRouter initialEntries={[pathname]}><AuthContext.Provider value={{
+    state: {
+      ...initialAuth, loading: false, member: true, userId: 'a',
+      profile: { user_id: 'a', display_name: 'Alex', animal: 'bunny', color: '#E9A6AF', created_at: '' },
+    },
     retry: vi.fn(),
     setProfile: vi.fn(),
   }}><NotebookProbe /></AuthContext.Provider></MemoryRouter>);
@@ -273,4 +276,63 @@ it('clears the loading timer on unmount', () => {
   for (const effect of scope.effects) effect?.cleanup?.();
   scope.effects = [];
   expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['session', 'account'])('offers recovery while the %s is still pending after 10 seconds', async source => {
+  if (source === 'session') {
+    mocks.getSession.mockImplementationOnce(() => new Promise(() => {}));
+  } else {
+    mocks.getSession.mockResolvedValueOnce({ data: { session: { user: { id: 'a' } } }, error: null });
+    mocks.loadMember.mockImplementationOnce(() => new Promise(() => {}));
+  }
+  mocks.getSession.mockResolvedValueOnce({ data: { session: null }, error: null });
+  expect(authView().html).toContain('aria-busy="true"');
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(authView().html).not.toContain('This is taking longer than usual.');
+  await vi.advanceTimersByTimeAsync(2);
+  const slow = authView();
+  expect(slow.html).toContain('This is taking longer than usual.');
+  expect(slow.html).toContain('Try again');
+  slow.retry();
+  authView();
+  await flush();
+  expect(authView().html).toContain('Log in');
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['/partner', '/items/missing'])('shows a busy skeleton and can retry a failed notebook load at %s', async pathname => {
+  mocks.loadNotebook.mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValueOnce(emptyNotebook);
+  expect(notebookView(pathname).html).toContain('aria-busy="true"');
+  await flush();
+  const failed = notebookView(pathname);
+  expect(failed.html).toContain('Could not load your wishes.');
+  expect(failed.html).not.toContain('aria-busy="true"');
+  button(failed.tree, 'Try again')!.onClick();
+  expect(notebookView(pathname).html).toContain('aria-busy="true"');
+  await flush();
+  expect(notebookView(pathname).html).not.toContain('Could not load your wishes.');
+  expect(mocks.loadNotebook).toHaveBeenCalledTimes(2);
+});
+
+it('shows the detail skeleton while the route code loads and then displays the wish', async () => {
+  mocks.loadNotebook.mockResolvedValueOnce({
+    ...emptyNotebook,
+    lists: [{ id: 'list', name: 'Activity', created_by: 'a', created_at: '', fx_cny_per_usd: 7, default_tax_rate: 8 }],
+    items: [{
+      id: 'wish', list_id: 'list', owner_id: 'a', name: 'Desk lamp', status: 'want', priority: 'want', quantity: 1,
+      notes: null, chosen_option_id: null, main_photo_id: null, actual_amount: null, actual_currency: null,
+      coupon_code: null, deadline: null, created_at: '', updated_at: '',
+    }],
+  });
+  const route = '/items/wish';
+  notebookView(route);
+  await flush();
+  const pending = notebookView(route).html;
+  expect(pending).toContain('Loading wish details…');
+  expect(pending).toContain('aria-busy="true"');
+  await import('./components/ItemDetail');
+  await flush();
+  const loaded = notebookView(route).html;
+  expect(loaded).toContain('Desk lamp');
+  expect(loaded).not.toContain('Loading wish details…');
 });

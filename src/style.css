@@ -409,6 +409,7 @@ button:not(:disabled):active, a:not([aria-disabled='true']):active, summary:acti
 .skeleton-photo { width: min(100%, 360px); aspect-ratio: 4 / 3; }
 .skeleton-panel { height: 148px; }
 .skeleton-toolbar { height: 44px; }
+.item-talk .skeleton-line { width: 60%; height: 14px; }
 .skeleton-cards .skeleton-block { aspect-ratio: 4 / 5; }
 @keyframes skeleton-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 

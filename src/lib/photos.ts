@@ -1,5 +1,4 @@
 import { client } from './account';
-import { processImage } from './images';
 import type { Photo, PhotoPaths } from './types';
 
 const bucket = () => client().storage.from('photos');
@@ -9,6 +8,7 @@ const pageSize = 500;
 const signedCache = new Map<string, { url: string; expiresAt: number }>();
 const pendingUrls = new Map<string, Promise<string | undefined>>();
 const pendingWrites = new Map<string, Promise<unknown>>();
+const pendingCleanup = new Map<string, () => Promise<void>>();
 
 export async function loadPhotos(): Promise<Photo[]> {
   const photos: Photo[] = [];
@@ -78,6 +78,7 @@ const onePhoto = 'One photo per item.';
 const uploadOptions = { contentType: 'image/jpeg', upsert: false };
 
 async function writePhoto({ ownerId, itemId, file }: UploadInput): Promise<Photo> {
+  const { processImage } = await import('./images');
   const { full, thumb, width, height } = await processImage(file);
   const id = crypto.randomUUID();
   const base = `${ownerId}/${itemId}/${id}`;
@@ -102,17 +103,13 @@ async function writePhoto({ ownerId, itemId, file }: UploadInput): Promise<Photo
     }
     return data as Photo;
   } catch (error) {
-    if (insertMayHaveCommitted) {
-      // A lost response can hide a successful insert. Remove the row before its files.
-      try {
-        const { error: cleanupError } = await client().from('photos').delete().eq('id', id);
-        if (cleanupError) throw cleanupError;
-      } catch (cleanupError) {
-        console.warn('Could not confirm rollback of the photo record.', cleanupError);
-        throw new Error('Could not confirm the photo upload. Reload the item before retrying.');
+    await rollBackPhoto(itemId, async () => {
+      if (insertMayHaveCommitted) {
+        await removeFreshPhotoRecord(id);
+        insertMayHaveCommitted = false;
       }
-    }
-    await deletePhotoFiles(attemptedPaths);
+      await removeFreshPhotoFiles(attemptedPaths);
+    });
     throw error;
   }
 }
@@ -124,16 +121,53 @@ async function changeMainPhoto(itemId: string, next: string | null, previous: st
   if (error) throw error;
 }
 
-async function finishPhoto(photo: Photo, finish: () => Promise<void>) {
+async function removeFreshPhotoRecord(id: string) {
+  // An earlier deletion may have succeeded even if we never received its response.
+  const { error } = await client().from('photos').delete().eq('id', id);
+  if (error) throw error;
+}
+
+async function removeFreshPhotoFiles(paths: string[]) {
+  const { error } = await bucket().remove(paths);
+  if (error) throw error;
+  for (const path of paths) signedCache.delete(path);
+}
+
+async function rollBackPhoto(itemId: string, cleanup: () => Promise<void>) {
+  async function retry() {
+    await cleanup();
+    pendingCleanup.delete(itemId);
+    if (typeof window !== 'undefined') window.removeEventListener('online', whenOnline);
+  }
+  function whenOnline() {
+    void retryPhotoCleanup(itemId).catch(() => {});
+  }
+  try {
+    await retry();
+  } catch (error) {
+    console.warn('Photo cleanup will be retried when the connection returns.', error);
+    pendingCleanup.set(itemId, retry);
+    if (typeof window !== 'undefined') window.addEventListener('online', whenOnline);
+  }
+}
+
+export function retryPhotoCleanup(itemId: string) {
+  return withPhotoLock(itemId, async () => {});
+}
+
+async function finishPhoto(photo: Photo, finish: () => Promise<void>, restore?: () => Promise<void>) {
   try {
     await finish();
   } catch (error) {
-    try {
-      await discardPhoto(photo);
-    } catch (cleanupError) {
-      console.warn('Could not roll back the new photo.', cleanupError);
-      throw new Error('Could not confirm rollback of the new photo. Reload the item before retrying.');
-    }
+    let rowRemoved = false;
+    await rollBackPhoto(photo.item_id, async () => {
+      if (!rowRemoved) {
+        await restore?.();
+        await removeFreshPhotoRecord(photo.id);
+        rowRemoved = true;
+      }
+      await removeFreshPhotoFiles([photo.path_full, photo.path_thumb]);
+    });
     throw error;
   }
   return photo;
@@ -162,7 +196,7 @@ export function replacePhoto(input: UploadInput & { old: Photo }): Promise<Photo
     const { data: item, error: itemError } = await client().from('items').select('main_photo_id').eq('id', itemId).single();
     if (itemError) throw itemError;
     const photo = await writePhoto(input);
-    return finishPhoto(photo, () => switchPhoto(photo, old, item.main_photo_id));
+    return switchPhoto(photo, old, item.main_photo_id);
   });
 }
 
@@ -171,15 +205,18 @@ async function switchPhoto(photo: Photo, old: Photo, previousMain: string | null
   const storage = bucket();
   // Keep both originals available if storage removes only part of the batch or the row deletion fails.
   const paths = [old.path_full, old.path_thumb];
-  const backups = await Promise.all(paths.map(async path => {
-    const { data, error } = await storage.download(path);
-    if (error) throw error;
-    return { path, image: data };
-  }));
-
+  let backups: { path: string; image: Blob }[] = [];
+  let mainChangeAttempted = false;
   let removalAttempted = false;
   let rowMayHaveBeenDeleted = false;
-  try {
+  return finishPhoto(photo, async () => {
+    backups = await Promise.all(paths.map(async path => {
+      const { data, error } = await storage.download(path);
+      if (error) throw error;
+      return { path, image: data };
+    }));
+
+    mainChangeAttempted = true;
     await changeMainPhoto(itemId, photo.id, previousMain);
     removalAttempted = true;
     const { data, error } = await storage.remove(paths);
@@ -194,40 +231,46 @@ async function switchPhoto(photo: Photo, old: Photo, previousMain: string | null
     }
     if (!deleted) throw new Error('Could not delete this photo.');
     for (const path of paths) signedCache.delete(path);
-  } catch (error) {
-    try {
-      if (removalAttempted) {
-        const restorations = await Promise.allSettled(backups.map(async ({ path, image }) => {
-          const { error } = await storage.upload(path, image, uploadOptions);
-          // A duplicate means the original survived the removal.
-          if (error && error.status !== 409 && error.statusCode !== '409' && error.statusCode !== 'Duplicate') throw error;
-        }));
-        for (const result of restorations) if (result.status === 'rejected') throw result.reason;
-      }
-      if (rowMayHaveBeenDeleted) {
-        const { error } = await client().from('photos').upsert(old, { ignoreDuplicates: true });
-        if (error) throw error;
-      }
-      // Match the new ID so a rejected or uncommitted main-photo update is harmless.
+  }, async () => {
+    if (removalAttempted) {
+      const restorations = await Promise.allSettled(backups.map(async ({ path, image }) => {
+        const { error } = await storage.upload(path, image, uploadOptions);
+        // A duplicate means the original survived the removal.
+        if (error && error.status !== 409 && error.statusCode !== '409' && error.statusCode !== 'Duplicate') throw error;
+      }));
+      for (const result of restorations) if (result.status === 'rejected') throw result.reason;
+      removalAttempted = false;
+    }
+    if (rowMayHaveBeenDeleted) {
+      const { error } = await client().from('photos').upsert(old, { ignoreDuplicates: true });
+      if (error) throw error;
+      rowMayHaveBeenDeleted = false;
+    }
+    if (mainChangeAttempted) {
       const { error } = await client().from('items').update({ main_photo_id: previousMain }).eq('id', itemId).eq('main_photo_id', photo.id);
       if (error) throw error;
-    } catch (cleanupError) {
-      console.warn('Could not restore the previous photo.', cleanupError);
-      throw new Error('Could not confirm restoration of the previous photo. Reload the item before retrying.');
+      mainChangeAttempted = false;
     }
-    throw error;
-  }
+  });
 }
 
 async function withPhotoLock<T>(itemId: string, write: () => Promise<T>): Promise<T> {
   const key = `our-little-list:photos:${itemId}`;
+  async function afterCleanup() {
+    const cleanup = pendingCleanup.get(itemId);
+    if (cleanup) {
+      try { await cleanup(); }
+      catch { throw new Error('Could not clean up the previous photo upload. Try again when connected.'); }
+    }
+    return write();
+  }
   if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(key, write);
+    return navigator.locks.request(key, afterCleanup);
   }
 
   // Serialize item photo writes in browsers without Web Locks.
   const previous = pendingWrites.get(key);
-  const pending = (previous ? previous.catch(() => {}) : Promise.resolve()).then(write);
+  const pending = (previous ? previous.catch(() => {}) : Promise.resolve()).then(afterCleanup);
   pendingWrites.set(key, pending);
   try {
     return await pending;
@@ -236,7 +279,7 @@ async function withPhotoLock<T>(itemId: string, write: () => Promise<T>): Promis
   }
 }
 
-export async function signedUrls(paths: string[], failedUrl?: string): Promise<Map<string, string>> {
+export async function signedUrls(paths: string[], failedUrl?: string, retry = false): Promise<Map<string, string>> {
   const unique = [...new Set(paths)];
   const now = Date.now();
   for (const path of unique) {
@@ -244,8 +287,9 @@ export async function signedUrls(paths: string[], failedUrl?: string): Promise<M
     if (cached && (cached.url === failedUrl || cached.expiresAt - now <= refreshEarlyMs)) signedCache.delete(path);
   }
 
-  const missing = unique.filter(path => !signedCache.has(path) && !pendingUrls.has(path));
+  const missing = unique.filter(path => !signedCache.has(path) && (retry || !pendingUrls.has(path)));
   if (missing.length) {
+    const requests = new Map<string, Promise<string | undefined>>();
     const batch = Promise.resolve().then(async () => {
       const { data, error } = await bucket().createSignedUrls(missing, signingSeconds);
       if (error) throw error;
@@ -253,13 +297,19 @@ export async function signedUrls(paths: string[], failedUrl?: string): Promise<M
       for (const row of data) {
         if (row.path && row.signedUrl && !row.error) {
           urls.set(row.path, row.signedUrl);
-          signedCache.set(row.path, { url: row.signedUrl, expiresAt: now + signingSeconds * 1000 });
+          if (pendingUrls.get(row.path) === requests.get(row.path)) {
+            signedCache.set(row.path, { url: row.signedUrl, expiresAt: now + signingSeconds * 1000 });
+          }
         }
       }
       return urls;
     });
     for (const path of missing) {
-      pendingUrls.set(path, batch.then(urls => urls.get(path)).finally(() => pendingUrls.delete(path)));
+      const pending = batch.then(urls => urls.get(path)).finally(() => {
+        if (pendingUrls.get(path) === pending) pendingUrls.delete(path);
+      });
+      requests.set(path, pending);
+      pendingUrls.set(path, pending);
     }
   }
 

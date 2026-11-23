@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { supabase } from '../lib/supabase';
 import { loadAccount } from '../lib/account';
+import { useSlowLoad } from '../components/Loading';
 import type { Profile } from '../lib/types';
 export type AuthState = { loading: boolean; userId: string | null; member: boolean; profile: Profile | null; partner: Profile | null; error: string };
 export const initialAuth: AuthState = { loading: true, userId: null, member: false, profile: null, partner: null, error: '' };
-export const AuthContext = createContext<{ state: AuthState; setProfile: (p: Profile) => void; retry: () => void } | null>(null);
+export const AuthContext = createContext<{ state: AuthState; setProfile: (p: Profile) => void; retry: () => void; slow?: boolean } | null>(null);
 function hasLoadedAccount(state: AuthState, userId: string | null) {
   return userId !== null && state.userId === userId && !state.loading && !state.error;
 }
@@ -22,6 +23,7 @@ function isCredentialError(error: unknown) {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>(() => supabase ? initialAuth : { ...initialAuth, loading: false, error: 'Supabase is not configured.' });
   const [attempt, setAttempt] = useState(0);
+  const slow = useSlowLoad(state.loading, attempt);
   useEffect(() => {
     if (!supabase) { setState({ ...initialAuth, loading: false, error: 'Supabase is not configured.' }); return; }
     const { auth } = supabase;
@@ -64,7 +66,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }).catch(error => { fail(error, null, snapshotVersion, String(error)); });
     return () => { active = false; subscription.unsubscribe(); };
   }, [attempt]);
-  return <AuthContext.Provider value={{ state, setProfile: profile => setState(s => ({ ...s, profile })), retry: () => setAttempt(n => n + 1) }}>{children}</AuthContext.Provider>;
+  function retry() {
+    setState(initialAuth);
+    setAttempt(n => n + 1);
+  }
+  return <AuthContext.Provider value={{ state, slow, setProfile: profile => setState(s => ({ ...s, profile })), retry }}>{children}</AuthContext.Provider>;
 }
 export function useAuth() {
   const context = useContext(AuthContext);
