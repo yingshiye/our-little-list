@@ -207,7 +207,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
         </button>
       </div>
     </div>
-    {items.length > 0 && <details className="filter-disclosure"><summary>
+    {items.length > 0 && <details className="disclosure filter-disclosure"><summary>
       Filters <span className="collection-count">{visibleCount} of {items.length}</span>
     </summary><div className="collection-filters">
       <fieldset><legend>Status</legend>

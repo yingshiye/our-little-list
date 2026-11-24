@@ -232,3 +232,27 @@ it('handles native Escape cancellation and restores focus to the trigger', async
   expect(trigger.focus).toHaveBeenCalledOnce();
   expect(mock.saveOption).not.toHaveBeenCalled();
 });
+
+it('focuses the price field on entry and restores the referenced Edit button and page scroll on close', async () => {
+  const button = { focus: vi.fn() };
+  const trigger = { current: button } as unknown as { current: HTMLButtonElement | null };
+  const dialog = render({ state: [], refs: [] }, () => QuickEditSheet({
+    title: 'Edit store', trigger, initialFocus: '[name="store-price"]', busy: false, error: '',
+    onClose: vi.fn(), onSubmit: vi.fn(), children: null,
+  }));
+  const focus = vi.fn();
+  const view = { scrollX: 0, scrollY: 360, scrollTo: vi.fn(), requestAnimationFrame: vi.fn() };
+  const native = {
+    open: false, querySelector: vi.fn(() => ({ focus })), ownerDocument: { defaultView: view },
+    showModal: () => { native.open = true; }, close: () => { native.open = false; },
+  };
+  Object.assign(dialog.props.ref, { current: native });
+  const cleanup = mock.layoutEffect!();
+  expect(native.querySelector).toHaveBeenCalledWith('[name="store-price"]');
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  trigger.current = null;
+  cleanup?.();
+  await Promise.resolve();
+  expect(view.scrollTo).toHaveBeenCalledWith(0, 360);
+  expect(button.focus).toHaveBeenCalledWith({ preventScroll: true });
+});

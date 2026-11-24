@@ -1,7 +1,8 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
+import { useId, useRef, useState, type FormEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { FocusError, useFeedback } from './Feedback';
 import { priorities, statuses } from './ItemLabels';
 import { WritingControl } from './MotionFeedback';
+import { QuickEditSheet } from './QuickEditSheet';
 import type { Budget, Currency, Item, List, Option } from '../lib/types';
 import { uploadPhoto } from '../lib/photos';
 import { createList, deleteList, emptyOption, errorMessage, quickAdd, rollBackQuickAdd, saveBudget, saveErrorMessage, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
@@ -56,7 +57,7 @@ export function ConfirmDelete({ label, buttonLabel, busy, onDelete }: { label: s
     </div>
   </div> : <button type="button" className="danger" aria-label={buttonLabel === "Remove" ? `Remove ${label}` : `Delete ${label}`} disabled={busy} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
 }
-export function ActivityForm({ list, budget, userId, hasActivities = false, defaultFx, showForwarding = false, onSaved, onDeleted }: { list?: List; budget?: Budget; userId: string; hasActivities?: boolean; defaultFx?: number; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
+export function ActivityForm({ list, activities, budget, userId, defaultFx, showForwarding = false, onSaved, onDeleted }: { list?: List; activities: readonly List[]; budget?: Budget; userId: string; defaultFx?: number; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
   const w = useWrite();
   const notice = useFeedback();
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -65,6 +66,10 @@ export function ActivityForm({ list, budget, userId, hasActivities = false, defa
       notice.clear();
       const input = { name: str(f, 'name'), fx_cny_per_usd: num(f, 'fx'), default_tax_rate: num(f, 'tax') };
       if (!input.name || !(input.fx_cny_per_usd > 0)) throw new Error('Enter a name and an exchange rate greater than zero.');
+      const normalized = input.name.toLowerCase();
+      if (activities.some(activity => activity.id !== list?.id && activity.name.trim().toLowerCase() === normalized)) {
+        throw new Error(`You already have an activity called "${input.name}". Pick a different name.`);
+      }
       if (!list) { const created = await createList(userId, input, num(f, 'budget')); await onSaved(created.id); }
       else {
         await saveList(list.id, input);
@@ -76,7 +81,7 @@ export function ActivityForm({ list, budget, userId, hasActivities = false, defa
       }
     });
   }
-  return <section className="activity-settings"><h1>{list ? 'Activity settings' : hasActivities ? 'New activity' : 'Start your first activity'}</h1><form onSubmit={submit}>
+  return <section className="activity-settings"><h1>{list ? 'Activity settings' : activities.length ? 'New activity' : 'Start your first activity'}</h1><form onSubmit={submit}>
     <Field label="Activity name"><input name="name" required placeholder="e.g. Black Friday 2026" defaultValue={list?.name ?? ''} /></Field>
     <Field label="1 USD = ? CNY"><input name="fx" type="number" inputMode="decimal" min="0" step="any" required defaultValue={list?.fx_cny_per_usd ?? defaultFx ?? ''} /></Field>
     <p className="hint">Enter the rate yourself, e.g. from your bank app. A slightly lower number keeps CNY items on the safe side.</p>
@@ -291,11 +296,13 @@ export function OptionCostsFields({ draft, history, update }: {
   </>;
 }
 
-export function OptionForm({ itemId, previous, history, onSaved, onCancel, ref }: {
-  itemId: string; previous?: Option; history: readonly Option[]; onSaved: (saved: Option) => Promise<void>;
+export function OptionForm({ itemId, previous, history, onSaved, onCancel, ref, sheet }: {
+  itemId: string; history: readonly Option[]; onSaved: (saved: Option) => Promise<void>;
   onCancel: () => void; ref?: Ref<HTMLFormElement>;
-}) {
-  const notice = useFeedback();
+} & (
+  | { previous?: undefined; sheet?: undefined }
+  | { previous: Option; sheet: { trigger: RefObject<HTMLButtonElement | null>; focusPrice: boolean } }
+)) {
   const stored = useRef(previous);
   const pendingStore = useRef(false);
   const [autoStore, setAutoStore] = useState(!previous?.store?.trim());
@@ -330,33 +337,40 @@ export function OptionForm({ itemId, previous, history, onSaved, onCancel, ref }
     {draft.channel === 'in_person' && <OptionLocationFields draft={draft} update={update} />}
     <OptionCostsFields draft={draft} history={history} update={update} />
   </>;
-  return <form ref={ref} className="option-form" onSubmit={e => {
-    e.preventDefault();
-    const form = e.currentTarget;
-    notice.clear();
+  function submit(form: HTMLFormElement) {
     void w.run(async () => {
       const input = { ...completeStore(), price: readStorePrice(form) };
       validateOptionLink(input.url);
       const saved = await saveStoreOption(itemId, input, stored.current);
       stored.current = saved;
       await onSaved(saved);
-      if (!previous) return;
-      notice.show();
-      form.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus({ preventScroll: true });
     });
-  }}>
+  }
+  const fields = <>
     <StoreNameField value={draft.store} history={history} onChange={editStore} onSelect={chooseStore} onBlur={completeStore} />
     <Field label="Price"><input name="store-price" type="number" inputMode="decimal" min="0" step="any" required defaultValue={previous?.price ? previous.price : ''} /></Field>
     <Field label="Product link or share text"><input {...linkInputProps} inputMode="url" value={draft.url ?? ''} onChange={e => { const value = e.target.value; setDraft(current => ({ ...current, ...optionLink(current, value, autoStore) })); }} /></Field>
-    {previous ? moreFields : <details className="disclosure option-more" onInvalid={e => { e.currentTarget.open = true; }}>
+  </>;
+  if (sheet) return <QuickEditSheet title="Edit store" trigger={sheet.trigger}
+    initialFocus={sheet.focusPrice ? '[name="store-price"]' : undefined}
+    busy={w.busy} error={w.error} onClose={onCancel} onSubmit={submit}>
+    {fields}
+    <details className="disclosure quick-edit-costs" onInvalid={e => { e.currentTarget.open = true; }}>
+      <summary>More: style, currency, tax, shipping</summary>
+      <div>{moreFields}</div>
+    </details>
+  </QuickEditSheet>;
+
+  return <form ref={ref} className="option-form" onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>
+    {fields}
+    <details className="disclosure option-more" onInvalid={e => { e.currentTarget.open = true; }}>
       <summary>More options</summary>
       <div>{moreFields}</div>
-    </details>}
+    </details>
     <div className="actions">
-      <WritingControl busy={w.busy}><button type="submit" disabled={!previous && w.busy} aria-disabled={w.busy}>Save store</button></WritingControl>
+      <WritingControl busy={w.busy}><button type="submit" disabled={w.busy} aria-disabled={w.busy}>Save store</button></WritingControl>
       <button type="button" disabled={w.busy} onClick={onCancel}>Cancel</button>
     </div>
-    {previous && notice.feedback}
     {w.error && <FocusError message={w.error} />}
   </form>;
 }

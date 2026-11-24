@@ -163,7 +163,7 @@ export function ItemQuickEdit({ item, chosen, first, history, refresh, afterHead
       {row('link', 'Link', option?.url ?? 'Add link')}
       <div className="quick-edit-where">
         <span>Where</span>
-        <Segments label="Where" choices={{ online: 'Online', in_person: 'In person' }} current={chosen?.channel}
+        <Segments label="Where" choices={{ online: 'Online', in_person: 'In person' }} current={option?.channel}
           busy={write.busy} onChange={changeWhere} />
       </div>
       {!sheet && notice.feedback}

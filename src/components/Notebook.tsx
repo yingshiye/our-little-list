@@ -285,7 +285,7 @@ export function Notebook() {
   async function saved(id: string) { await refresh(); select(id); }
   const createActivity = async (id: string) => { await saved(id); navigate('/'); notice.show(); };
   if (!list && isDetail) return <><RouteScroll /><p>Item not found. <Link to="/">Back to notebook</Link></p></>;
-  if (!list) return <><RouteScroll />{notice.feedback}{deletion.feedback}{isOverview ? <p>No activity yet.</p> : <ActivityForm userId={userId} onSaved={createActivity} />}</>;
+  if (!list) return <><RouteScroll />{notice.feedback}{deletion.feedback}{isOverview ? <p>No activity yet.</p> : <ActivityForm activities={data.lists} userId={userId} onSaved={createActivity} />}</>;
   const items = data.items.filter(i => i.list_id === list.id);
   const own = items.filter(i => i.owner_id === userId), partner = items.filter(i => i.owner_id !== userId);
   const departingMine = departing?.item.list_id === list.id && !own.some(item => item.id === departing.item.id)
@@ -299,7 +299,7 @@ export function Notebook() {
   const people = { me, partner: partnerPerson };
   const collection = { options: data.options, photos: data.photos, list, social, people, from: { pathname, key: location.key } };
   const viewKey = (page: string) => `our-little-list:view:${userId}:${page}`;
-  return <>{!isDetail && <RouteScroll />}{notice.feedback}{deletion.feedback}{showCollections && <details key={pathname} className="activity-switch"><summary>{list.name} <u>Change</u></summary><div className="activity-bar">
+  return <>{!isDetail && <RouteScroll />}{notice.feedback}{deletion.feedback}{showCollections && <details key={pathname} className="disclosure activity-switch"><summary>{list.name} <u>Change</u></summary><div className="activity-bar">
       <label className="field"><span>Current activity</span><select value={list.id} onChange={e => {
         select(e.target.value);
         if (!isOverview) navigate('/');
@@ -330,8 +330,8 @@ export function Notebook() {
         <ItemCollection key={viewKey('together')} storageKey={viewKey('together')} {...collection} items={items}
           owners={people} emptyMessage="Neither of you has added any wishes yet." />
       </motion.div>} />
-      <Route path="/settings" element={<ActivityForm key={list.id} list={list} userId={userId} budget={myBudget} showForwarding={hasCnyItems(own, data.options) || myBudget?.forwarding_amount != null} onSaved={saved} onDeleted={async () => { await refresh(); navigate('/'); deletion.show(list.name); }} />} />
-      <Route path="/activities/new" element={<ActivityForm hasActivities defaultFx={data.lists[0]?.fx_cny_per_usd} userId={userId} onSaved={createActivity} />} />
+      <Route path="/settings" element={<ActivityForm key={list.id} list={list} activities={data.lists} userId={userId} budget={myBudget} showForwarding={hasCnyItems(own, data.options) || myBudget?.forwarding_amount != null} onSaved={saved} onDeleted={async () => { await refresh(); navigate('/'); deletion.show(list.name); }} />} />
+      <Route path="/activities/new" element={<ActivityForm activities={data.lists} defaultFx={data.lists[0]?.fx_cny_per_usd} userId={userId} onSaved={createActivity} />} />
       <Route path="/items/:id" element={<DetailRoute data={data} people={people} refresh={refresh} select={select} showDeparture={setDeparting} notify={deletion.show} />} /><Route path="*" element={<p>Page not found. <Link to="/">Back to notebook</Link></p>} />
     </Routes></>;
 }

@@ -27,11 +27,21 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
   const chat = together && Boolean(people);
   const deletion = useDeletionNotice();
   const chosen = options.find(option => option.id === item.chosen_option_id);
-  const [editing, setEditing] = useState<string | null>(owner && location.hash === '#price' ? chosen?.id ?? options[0]?.id ?? 'new' : null);
+  const first = options[0];
+  const summaryOption = owner && !chat ? chosen ?? first : undefined;
+  const [editing, setEditing] = useState<'new' | { id: string; focusPrice: boolean } | null>(() => {
+    if (!owner || location.hash !== '#price') return null;
+    const option = chosen ?? first;
+    return option ? { id: option.id, focusPrice: true } : 'new';
+  });
+  const editingStore = editing && editing !== 'new' ? editing : undefined;
+  const editedOption = options.find(option => option.id === editingStore?.id);
+  const editStoreTrigger = useRef<HTMLButtonElement>(null);
+  const detail = useRef<HTMLElement>(null);
   const details = useRef<DisclosureHandle>(null);
   function deleted(name: string) {
     deletion.show(name);
-    window.scrollTo(0, 0);
+    detail.current?.ownerDocument.defaultView?.scrollTo(0, 0);
   }
   const w = useWrite();
   const photoNotice = useFeedback();
@@ -49,15 +59,6 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
     // Mount and focus within the tap that opened the form.
     flushSync(() => setEditing('new'));
     const form = addStoreForm.current;
-    form?.scrollIntoView({ block: 'start' });
-    form?.querySelector<HTMLInputElement>('[name="store-name"]')?.focus({ preventScroll: true });
-  }
-
-  const editStoreForm = useRef<HTMLFormElement>(null);
-  function openEditStore(id: string) {
-    // Mount, scroll to and focus the form within the tap that opened it.
-    flushSync(() => setEditing(id));
-    const form = editStoreForm.current;
     form?.scrollIntoView({ block: 'start' });
     form?.querySelector<HTMLInputElement>('[name="store-name"]')?.focus({ preventScroll: true });
   }
@@ -98,7 +99,8 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
   }
 
   useEffect(() => {
-    if (!owner || photos.length > 1) return;
+    const view = detail.current?.ownerDocument.defaultView;
+    if (!owner || photos.length > 1 || !view) return;
     function paste(event: ClipboardEvent) {
       const file = Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'))
         ?? Array.from(event.clipboardData?.items ?? []).find(data => data.kind === 'file' && data.type.startsWith('image/'))?.getAsFile();
@@ -106,8 +108,8 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
       event.preventDefault();
       if (!w.busy) savePhoto(file);
     }
-    window.addEventListener('paste', paste);
-    return () => window.removeEventListener('paste', paste);
+    view.addEventListener('paste', paste);
+    return () => view.removeEventListener('paste', paste);
   });
 
   const photoActions: PhotoActions | undefined = owner ? {
@@ -148,6 +150,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
       const productUrl = safeUrl(option.url);
       const mapUrl = option.channel === 'in_person' ? safeUrl(option.map_url) : undefined;
       const justAdded = option.id === addedStoreId;
+      const summarized = summaryOption?.id === option.id;
       return <motion.article className="option-card" key={option.id} ref={justAdded ? addedStoreCard : undefined} tabIndex={justAdded ? -1 : undefined}
         initial={index < 4 ? liftIn : false} animate={settled} transition={{ ...enter, delay: stagger(index + 1, 6) }}>
         <h3>{storeTitle(option)}</h3>
@@ -158,21 +161,24 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
           {lowest.includes(option.id) && <span>Lowest</span>}
         </div>
         {hasPrice(option)
-          ? <p>{option.currency === 'CNY' ? '¥' : '$'}{option.price.toFixed(2)} · {formatUSD(optionCost(option, item.quantity, list))} total for {item.quantity}</p>
-          : <p className="tag">Add a price to include this store in your budget.</p>}
-        <p>{option.channel === 'online' ? 'Online' : 'In person'}{option.channel === 'in_person' && <><br />{option.address || 'Address not entered'}<br />{option.hours_note}</>}</p>
+          ? <p>{!summarized && `${option.currency === 'CNY' ? '¥' : '$'}${option.price.toFixed(2)} · `}{formatUSD(optionCost(option, item.quantity, list))} total for {item.quantity}</p>
+          : !summarized && <p className="tag">Add a price to include this store in your budget.</p>}
+        {(!summarized || option.channel === 'in_person') && <p>
+          {!summarized && (option.channel === 'online' ? 'Online' : 'In person')}
+          {option.channel === 'in_person' && <>{!summarized && <br />}{option.address || 'Address not entered'}<br />{option.hours_note}</>}
+        </p>}
         {(tax || shipping) && <p>{[tax, shipping].filter(Boolean).join(' · ')}</p>}
-        {productUrl && <p><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a></p>}
+        {!summarized && productUrl && <p><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a></p>}
         {mapUrl && <p><a href={mapUrl} target="_blank" rel="noopener noreferrer">Open map ↗</a></p>}
         <p className="hint">Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
         {Date.now() - checked.getTime() > 2 * 86400000 && <p className="tag">Price may have changed</p>}
-        {owner && <><div className="actions">
+        {owner && <div className="actions">
           {item.chosen_option_id === option.id ? <strong>Chosen ✓</strong> : <button disabled={w.busy} onClick={() => { void w.run(async () => { await saveItem(item.id, { chosen_option_id: option.id }); await refresh(); }); }}>Choose this</button>}
-          <button disabled={w.busy} onClick={() => openEditStore(option.id)}>Edit</button>
+          <button type="button" ref={editingStore?.id === option.id ? editStoreTrigger : undefined}
+            aria-haspopup="dialog" disabled={w.busy}
+            onClick={() => flushSync(() => setEditing({ id: option.id, focusPrice: false }))}>Edit</button>
           <button className="danger" onClick={() => document.getElementById(`remove-${option.id}`)?.querySelector('button')?.focus()}>Remove</button>
-        </div>
-          {editing === option.id && <OptionForm ref={editStoreForm} itemId={item.id} previous={option} history={storeHistory} onCancel={() => setEditing(null)} onSaved={refresh} />}
-        </>}
+        </div>}
       </motion.article>;
     })}
     {owner && <>
@@ -193,7 +199,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         }); }} /></div>)}
       <ConfirmDelete label="item" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteItem(item.id); await onDeleted(); }); }} />
     </section>;
-  return <section className="item-detail">{deletion.feedback}<Link state={{ restoreKey: from?.key }} to={from?.pathname ?? (isOwner ? '/' : '/partner')}>← Back to list</Link>
+  return <section ref={detail} className="item-detail">{deletion.feedback}<Link state={{ restoreKey: from?.key }} to={from?.pathname ?? (isOwner ? '/' : '/partner')}>← Back to list</Link>
     {chat && people ? <>
       <section className="chat-item-summary" aria-label="Wish summary" aria-busy={photoLoad.loading || undefined}>
         <div className="item-thumb" aria-hidden="true">
@@ -217,12 +223,15 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         </Disclosure>
       </ItemTalk>
     </> : <>
-      {owner ? <ItemQuickEdit item={item} chosen={chosen} first={options[0]} history={storeHistory} refresh={refresh} afterHeading={detailPhoto} />
+      {owner ? <ItemQuickEdit item={item} chosen={chosen} first={first} history={storeHistory} refresh={refresh} afterHeading={detailPhoto} />
         : <><h1>{item.name}</h1>{detailPhoto}</>}
       {detailContent}
       {people ? <ItemTalk key={item.id} itemId={item.id} people={people} mode={owner ? 'edit' : 'partner'} onDeleted={name => deletion.show(name)}>
         {dangerZone}
       </ItemTalk> : dangerZone}
     </>}
+    {owner && editingStore && editedOption && <OptionForm itemId={item.id} previous={editedOption}
+      history={storeHistory} sheet={{ trigger: editStoreTrigger, focusPrice: editingStore.focusPrice }}
+      onCancel={() => setEditing(null)} onSaved={async () => { await refresh(); setEditing(null); }} />}
   </section>;
 }

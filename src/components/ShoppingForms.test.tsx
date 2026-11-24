@@ -184,7 +184,7 @@ it.each([false, true])('keeps the quick-add draft and photo and retries successf
 it('confirms successful activity settings saves for three seconds and reports save failures', async () => {
   vi.useFakeTimers();
   const fields = new FormData();
-  fields.set('name', 'Winter sale');
+  fields.set('name', ' SALE ');
   fields.set('fx', '7');
   fields.set('tax', '8');
   fields.set('budget', '1000');
@@ -195,7 +195,7 @@ it('confirms successful activity settings saves for three seconds and reports sa
   const onSaved = vi.fn().mockResolvedValue(undefined);
   const render = () => {
     mock.stateIndex = mock.refIndex = 0;
-    return ActivityForm({ list, userId: 'owner', onSaved });
+    return ActivityForm({ list, activities: [list], userId: 'owner', onSaved });
   };
   function submit() {
     const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!;
@@ -204,6 +204,7 @@ it('confirms successful activity settings saves for three seconds and reports sa
 
   submit();
   await vi.advanceTimersByTimeAsync(0);
+  expect(mock.saveList).toHaveBeenCalledExactlyOnceWith(list.id, { name: 'SALE', fx_cny_per_usd: 7, default_tax_rate: 8 });
   expect(onSaved).toHaveBeenCalledExactlyOnceWith('activity');
   expect(renderToStaticMarkup(render())).toContain('Saved');
   const cleanup = mock.effect?.();
@@ -219,6 +220,32 @@ it('confirms successful activity settings saves for three seconds and reports sa
   const failed = renderToStaticMarkup(render());
   expect(failed).toContain('Activity details saved, but your budget was not saved: Budget unavailable');
   expect(failed).not.toContain('Saved');
+});
+
+it.each([false, true])('reports a duplicate activity name before writing (rename: %s)', async rename => {
+  const existing: List = {
+    id: 'existing', name: ' Winter Sale ', created_by: 'owner', default_tax_rate: 8, fx_cny_per_usd: 7, created_at: '',
+  };
+  const list = rename ? { ...existing, id: 'current', name: 'My activity' } : undefined;
+  const fields = new FormData();
+  fields.set('name', '  WINTER sale  ');
+  fields.set('fx', '7');
+  vi.stubGlobal('FormData', vi.fn(function () { return fields; }));
+  const onSaved = vi.fn();
+  const render = () => {
+    mock.stateIndex = mock.refIndex = 0;
+    return ActivityForm({ list, activities: [existing, ...(list ? [list] : [])], userId: 'owner', onSaved });
+  };
+
+  find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!.onSubmit({
+    preventDefault: vi.fn(),
+  } as unknown as FormEvent);
+  await vi.waitFor(() => expect(renderToStaticMarkup(render())).toMatch(
+    /role="alert"[^>]*>You already have an activity called &quot;WINTER sale&quot;\. Pick a different name\./,
+  ));
+  expect(mock.insert).not.toHaveBeenCalled();
+  expect(mock.saveList).not.toHaveBeenCalled();
+  expect(onSaved).not.toHaveBeenCalled();
 });
 
 it('lets quantity be stepped or typed and leaves saved coupon and deadline out of the item update', async () => {

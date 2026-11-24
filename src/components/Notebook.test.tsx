@@ -71,12 +71,13 @@ import { BudgetPanel } from './Notebook';
 import { ItemDetail } from './ItemDetail';
 import { PhotoGallery, PhotoSaveFeedback } from './Photos';
 import { ItemQuickEdit } from './ItemQuickEdit';
+import { QuickEditSheet } from './QuickEditSheet';
 import { ActivityForm, OptionForm, StoreNameField } from './ShoppingForms';
 import type { Budget, Item, List, Option } from '../lib/types';
 const list = { id: 'l', name: 'Black Friday', fx_cny_per_usd: 7.2, default_tax_rate: 8, created_by: 'a' } as List;
 const item = { id: 'i', list_id: 'l', owner_id: 'a', name: 'Coat', priority: 'want', quantity: 2, status: 'ordered', chosen_option_id: 'o', coupon_code: 'SALE', deadline: '2026-11-27', notes: 'Warm lining', actual_amount: 360, actual_currency: 'CNY' } as Item;
 const option = { id: 'o', item_id: 'i', variant: 'Blue', store: 'Taobao', price: 720, currency: 'CNY', channel: 'in_person', address: '123 Main St', map_url: 'https://example.com/map', hours_note: '9–5', url: 'https://m.tb.cn/example', tax_rate: null, shipping_amount: 72, shipping_currency: 'CNY', price_checked_at: '2020-01-01T00:00:00Z' } as Option;
-const renderDetail = (owner: boolean, opts = [option]) => renderToString(<MemoryRouter><ItemDetail item={item} list={list} options={opts} owner={owner} refresh={async () => {}} onDeleted={async () => {}} /></MemoryRouter>).replace(/<!--.*?-->/g, '');
+const renderDetail = (owner: boolean, opts = [option], wish = item) => renderToString(<MemoryRouter><ItemDetail item={wish} list={list} options={opts} owner={owner} refresh={async () => {}} onDeleted={async () => {}} /></MemoryRouter>).replace(/<!--.*?-->/g, '');
 it('renders partner details with no editing controls or forms', () => {
   const html = renderDetail(false);
   for (const tag of ['<input', '<textarea', '<select', '<button', '<form']) expect(html).not.toContain(tag);
@@ -84,6 +85,22 @@ it('renders partner details with no editing controls or forms', () => {
   for (const text of ['Coupon code', 'SALE', 'Deadline', '2026-11-27', 'Lowest']) expect(html).not.toContain(text);
 });
 it('renders owner quick edits, full editing controls, and inline deletion entry points', () => { const html = renderDetail(true); for (const text of ['Edit item name', 'Chosen store', 'Save item', 'Chosen ✓', 'Edit', 'Add a store', 'Delete item', 'Remove']) expect(html).toContain(text); });
+
+it.each([option.id, null])('omits duplicate card details only for the summarized store (chosen: %s)', chosenId => {
+  const other = { ...option, id: 'other', store: 'Another Store', currency: 'USD' as const, channel: 'online' as const };
+  const stores = chosenId ? [other, option] : [option, other];
+  const html = renderDetail(true, stores, { ...item, chosen_option_id: chosenId });
+  const cards = html.match(/<article class="option-card">.*?<\/article>/g) ?? [];
+  expect(html).toMatch(/aria-pressed="true">In person<\/button>/);
+  const summarized = cards.find(card => card.includes('<h3>Taobao</h3>'));
+  const complete = cards.find(card => card.includes('<h3>Another Store</h3>'));
+  for (const text of ['¥720.00', 'In person', 'Open product link']) expect(summarized).not.toContain(text);
+  for (const text of ['$210.00 total for 2', 'Blue', '123 Main St', '9–5', 'Open map', 'shipping / order', 'Price checked', 'Price may have changed', 'Edit', 'Remove']) {
+    expect(summarized).toContain(text);
+  }
+  expect(summarized).toContain(chosenId ? 'Chosen ✓' : 'Choose this');
+  for (const text of ['$720.00 · ', 'Online', 'Open product link']) expect(complete).toContain(text);
+});
 
 function hookScope(): HookScope {
   return { state: [], refs: [], effects: [] };
@@ -172,16 +189,43 @@ it('adds one store on a double submit, closes the form, and opens a blank form n
   expect(price(reopened).defaultValue).toBe('');
 });
 
+it('opens the full store form in a sheet and closes it after saving and refreshing', async () => {
+  const saved = { ...option, price: 50 };
+  hooks.saveOption.mockReset().mockResolvedValue(saved);
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const detailScope = hookScope();
+  const detail = () => renderWithHooks(detailScope, () => ItemDetail({
+    item, list, options: [option], owner: true, refresh, onDeleted: async () => {},
+  }));
+  const edit = find(detail(), (type, props) => type === 'button' && props.children === 'Edit')!;
+  expect(edit['aria-haspopup']).toBe('dialog');
+  (edit.onClick as () => void)();
+  const editForm = () => find(detail(), type => type === OptionForm) as ComponentProps<typeof OptionForm> | undefined;
+  const props = editForm()!;
+  const form = renderWithHooks(hookScope(), () => OptionForm(props));
+  const sheet = find(form, type => type === QuickEditSheet) as ComponentProps<typeof QuickEditSheet>;
+  expect(sheet.title).toBe('Edit store');
+  expect(sheet.trigger).toBe(find(detail(), (type, props) => type === 'button' && props.children === 'Edit')?.ref);
+  const html = renderToString(<>{sheet.children}</>);
+  for (const label of ['Store', 'Price', 'Product link or share text', 'Style / size / color', 'Currency', 'Channel', 'Address', 'Hours note', 'Tax rate', 'Shipping currency']) {
+    expect(html).toContain(label);
+  }
+  sheet.onSubmit({ querySelector: () => ({ valueAsNumber: 50 }) } as unknown as HTMLFormElement);
+  await vi.waitFor(() => expect(editForm()).toBeUndefined());
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(hooks.saveOption).toHaveBeenCalledExactlyOnceWith(item.id, expect.objectContaining({ price: 50 }), option);
+});
+
 const people = {
   me: { user_id: 'a', display_name: 'Alice', animal: 'bunny' as const, color: '#E9A6AF' },
   partner: { user_id: 'b', display_name: 'Bob', animal: 'bear' as const, color: '#B8A1CB' },
 };
 
-function renderFrom(owner: boolean, origin?: string, hash = '') {
+function renderFrom(owner: boolean, origin?: string, hash = '', options = [option]) {
   const wish = { ...item, owner_id: owner ? 'a' : 'b' };
   const state = origin ? { from: { pathname: origin, key: 'list' } } : null;
   return renderToString(<MemoryRouter initialEntries={[{ pathname: '/items/i', hash, state }]}>
-    <ItemDetail item={wish} list={list} options={[option]} people={people}
+    <ItemDetail item={wish} list={list} options={options} people={people}
       owner={owner} refresh={async () => {}} onDeleted={async () => {}} />
   </MemoryRouter>);
 }
@@ -210,7 +254,14 @@ it.each([true, false])('puts the thread before collapsed item details from Toget
 it('opens Details and stores for a price link from Together', () => {
   const html = renderFrom(true, '/together', '#price');
   expect(html).toContain('class="disclosure chat-item-details" open=""');
-  expect(html).toContain('name="store-price"');
+  expect(html).toMatch(/<dialog[^>]*class="quick-edit-sheet".*?Edit store.*?name="store-price"/);
+  expect(html.match(/<article class="option-card">.*?<\/article>/)?.[0]).toContain('Open product link');
+});
+
+it('opens the inline add-store form for a price link when there are no stores yet', () => {
+  const html = renderFrom(true, '/', '#price', []);
+  expect(html).toMatch(/<form class="option-form".*?name="store-price"/);
+  expect(html).not.toContain('class="quick-edit-sheet"');
 });
 
 it.each(['/', undefined, '/other'])('keeps owner editors above the collapsed note chip from %s', origin => {
@@ -249,7 +300,7 @@ it('renders separate store titles and variants, a price-check timestamp, and onl
 });
 it('missing partner budget renders No budget yet', () => expect(renderToString(<BudgetPanel items={[]} options={[]} list={list} />)).toContain('Set your budget'));
 it('only creator has activity deletion and forwarding is conditional', () => {
-  const html = (userId: string, showForwarding: boolean) => renderToString(<ActivityForm userId={userId} list={list} showForwarding={showForwarding} onSaved={async () => {}} />).replace(/<!--.*?-->/g, '');
+  const html = (userId: string, showForwarding: boolean) => renderToString(<ActivityForm userId={userId} list={list} activities={[list]} showForwarding={showForwarding} onSaved={async () => {}} />).replace(/<!--.*?-->/g, '');
   expect(html('a', false)).toContain('Delete activity'); expect(html('b', false)).not.toContain('Delete activity'); expect(html('a', false)).not.toContain('Shipping from China'); expect(html('a', true)).toContain('Shipping from China');
 });
 it('paid forwarding and actual spent are visible in summary', () => { const budget = { amount_usd: 600, forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true } as Budget; const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />); expect(html).toContain('$110.00'); expect(html).toContain('Paid'); expect(html).toContain('$490.00'); });
@@ -272,13 +323,13 @@ it('does not show a progress bar when the budget is absent or zero', () => {
 });
 
 it('uses the first-activity title only when no activities exist', () => {
-  const form = (hasActivities: boolean) => renderToString(<ActivityForm hasActivities={hasActivities} userId="a" onSaved={async () => {}} />);
-  expect(form(false)).toContain('<h1>Start your first activity</h1>');
-  expect(form(true)).toContain('<h1>New activity</h1>');
+  const form = (activities: List[]) => renderToString(<ActivityForm activities={activities} userId="a" onSaved={async () => {}} />);
+  expect(form([])).toContain('<h1>Start your first activity</h1>');
+  expect(form([list])).toContain('<h1>New activity</h1>');
 });
 
 it('defaults a new activity to the latest exchange rate', () => {
-  const html = renderToString(<ActivityForm hasActivities defaultFx={7.25} userId="a" onSaved={async () => {}} />);
+  const html = renderToString(<ActivityForm activities={[list]} defaultFx={7.25} userId="a" onSaved={async () => {}} />);
   expect(html.match(/<input[^>]+name="fx"[^>]*>/)?.[0]).toContain('value="7.25"');
 });
 
