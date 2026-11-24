@@ -155,7 +155,11 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
         <Field label="Currency"><select value={currency} disabled={locked} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field>
       </div>
       <p className="hint">A link without a price starts at 0. Add its price in the details.</p>
-      <Field label="Photo (optional)"><input ref={photoInput} type="file" accept="image/*" disabled={locked} onChange={e => setFile(e.currentTarget.files?.[0])} /></Field>
+      <div className="photo-pick">
+        <input ref={photoInput} hidden type="file" accept="image/*" disabled={locked} onChange={e => setFile(e.currentTarget.files?.[0])} />
+        <button type="button" disabled={locked} onClick={() => photoInput.current?.click()}>{file ? 'Change photo' : 'Add photo (optional)'}</button>
+        {file && <span className="hint photo-name">{file.name}</span>}
+      </div>
       <WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{notice.feedback}
       {w.error && <><FocusError message={w.error} />{file && <button type="submit">Retry</button>}</>}
     </form>
@@ -189,13 +193,15 @@ export function ItemForm({ item, refresh, onSaved }: { item: Item; refresh: () =
     if (button && onSaved) onSaved(button);
     else button?.focus({ preventScroll: true });
   }); }}>
-    <Field label="Item name"><input name="name" required defaultValue={item.name} /></Field>
+    <div className="name-quantity-row">
+      <label className="field"><span className="visually-hidden">Item name</span><input name="name" required defaultValue={item.name} /></label>
+      <div className="quantity-stepper" role="group" aria-label="Quantity">
+        <button type="button" aria-label="Decrease quantity" onClick={() => stepQuantity(-1)}>−</button>
+        <input id={quantityId} name="quantity" aria-label="Quantity" type="number" inputMode="numeric" min="1" step="1" required value={quantity} onChange={e => setQuantity(e.target.value)} />
+        <button type="button" aria-label="Increase quantity" onClick={() => stepQuantity(1)}>+</button>
+      </div>
+    </div>
     <RadioPills label="Priority" name="priority" labels={priorities} selected={priority} onChange={setPriority} />
-    <div className="field"><label htmlFor={quantityId}>Quantity</label><div className="quantity-stepper">
-      <button type="button" aria-label="Decrease quantity" onClick={() => stepQuantity(-1)}>−</button>
-      <input id={quantityId} name="quantity" type="number" inputMode="numeric" min="1" step="1" required value={quantity} onChange={e => setQuantity(e.target.value)} />
-      <button type="button" aria-label="Increase quantity" onClick={() => stepQuantity(1)}>+</button>
-    </div></div>
     <Field label="Notes"><textarea name="notes" defaultValue={item.notes ?? ''} /></Field>
     <RadioPills label="Status" name="status" labels={statuses} selected={status} onChange={setStatus} />
     {['ordered', 'arrived'].includes(status) && <fieldset><legend>Actual total spent (including shipping)</legend><Field label="Actual amount"><Amount name="actual" value={item.actual_amount} /></Field><Field label="Actual currency"><CurrencySelect name="actualCurrency" value={item.actual_currency} /></Field></fieldset>}
