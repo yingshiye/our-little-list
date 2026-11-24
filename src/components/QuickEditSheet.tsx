@@ -20,10 +20,17 @@ export function QuickEditSheet({ title, trigger, busy, error, feedback, onClose,
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
+    // iOS scrolls the page behind the sheet to reveal the focused field; put it back on close.
+    const view = dialog.ownerDocument?.defaultView;
+    const [x, y] = view ? [view.scrollX, view.scrollY] : [0, 0];
     dialog.showModal();
     dialog.querySelector<HTMLElement>('input, select, textarea')?.focus({ preventScroll: true });
     return () => {
       dialog.close();
+      if (view) {
+        view.scrollTo(x, y);
+        view.requestAnimationFrame(() => view.scrollTo(x, y));
+      }
       // Let the closing render re-enable the trigger before restoring focus.
       queueMicrotask(() => {
         if (!dialog.open) trigger.focus({ preventScroll: true });
