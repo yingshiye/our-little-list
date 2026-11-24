@@ -76,15 +76,15 @@ export function ActivityForm({ list, budget, userId, hasActivities = false, defa
       }
     });
   }
-  return <section><h1>{list ? 'Activity settings' : hasActivities ? 'New activity' : 'Start your first activity'}</h1><form onSubmit={submit}>
-    <Field label="Activity name"><input name="name" required defaultValue={list?.name ?? 'Black Friday 2026'} /></Field>
+  return <section className="activity-settings"><h1>{list ? 'Activity settings' : hasActivities ? 'New activity' : 'Start your first activity'}</h1><form onSubmit={submit}>
+    <Field label="Activity name"><input name="name" required placeholder="e.g. Black Friday 2026" defaultValue={list?.name ?? ''} /></Field>
     <Field label="1 USD = ? CNY"><input name="fx" type="number" inputMode="decimal" min="0" step="any" required defaultValue={list?.fx_cny_per_usd ?? defaultFx ?? ''} /></Field>
     <p className="hint">Enter the rate yourself, e.g. from your bank app. A slightly lower number keeps CNY items on the safe side.</p>
     <Field label="Default tax rate (%)"><Amount name="tax" value={list?.default_tax_rate ?? 8} max={30} required /></Field>
     <Field label="My budget (USD)"><Amount name="budget" value={budget?.amount_usd} required /></Field>
     {showForwarding && <fieldset><legend>Shipping from China</legend><Field label="Shipping amount"><Amount name="forwarding" value={budget?.forwarding_amount} /></Field><Field label="Shipping currency"><CurrencySelect name="forwardingCurrency" value={budget?.forwarding_currency} /></Field><label className="checkbox"><input type="checkbox" name="paid" defaultChecked={budget?.forwarding_paid} /> Already paid</label></fieldset>}
     <div className="activity-save">
-      <WritingControl busy={w.busy}><button type="submit" aria-disabled={w.busy} aria-description={w.busy ? 'Saving…' : undefined}>{list ? 'Save settings' : 'Create activity'}</button></WritingControl>
+      <WritingControl busy={w.busy}><button type="submit" className="primary" aria-disabled={w.busy} aria-description={w.busy ? 'Saving…' : undefined}>{list ? 'Save settings' : 'Create activity'}</button></WritingControl>
       {notice.feedback}
     </div>
   </form>{list?.created_by === userId && <ConfirmDelete label="activity" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteList(list.id); await onDeleted?.(); }); }} />}{w.error && <FocusError message={w.error} />}</section>;

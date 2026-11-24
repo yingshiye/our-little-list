@@ -137,6 +137,10 @@ dt { color: var(--muted); font-size: .85rem; } dd { margin: 4px 0 0; overflow-wr
 
 .activity-bar a { display: inline-flex; align-items: center; min-height: 44px; }
 .activity-save { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.activity-settings .activity-save { flex-direction: column; align-items: stretch; }
+.activity-settings .activity-save .writing-control { display: block; }
+.activity-settings .activity-save button, .activity-settings > .danger { width: 100%; }
+.activity-settings > .danger { margin-top: 12px; }
 .save-notice { color: var(--accent); }
 
 .together-budgets { display: grid; gap: 12px; margin-bottom: 18px; }
