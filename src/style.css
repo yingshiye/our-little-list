@@ -538,10 +538,11 @@ body:has(.item-detail > .note-composer:not([hidden])) { padding-bottom: 0; }
 .quick-edit-segments button { border-color: transparent; padding-inline: 10px; border-radius: 7px; }
 .quick-edit-sheet {
   position: fixed;
-  inset: auto 0 0;
+  inset: auto 0 var(--sheet-keyboard, 0px);
   width: min(100%, 480px);
   max-width: 100%;
-  max-height: calc(100dvh - max(12px, env(safe-area-inset-top)));
+  max-height: calc(var(--sheet-viewport-height, 100dvh) - max(12px, env(safe-area-inset-top)));
+  overflow-y: auto;
   margin: 0 auto;
   padding: 0;
   border: 0;

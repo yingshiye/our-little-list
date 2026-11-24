@@ -53,6 +53,15 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
     form?.querySelector<HTMLInputElement>('[name="store-name"]')?.focus({ preventScroll: true });
   }
 
+  const editStoreForm = useRef<HTMLFormElement>(null);
+  function openEditStore(id: string) {
+    // Mount, scroll to and focus the form within the tap that opened it.
+    flushSync(() => setEditing(id));
+    const form = editStoreForm.current;
+    form?.scrollIntoView({ block: 'start' });
+    form?.querySelector<HTMLInputElement>('[name="store-name"]')?.focus({ preventScroll: true });
+  }
+
   async function addedStore(saved: Option) {
     await refresh();
     setEditing(current => current === 'new' ? null : current);
@@ -159,10 +168,10 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         {Date.now() - checked.getTime() > 2 * 86400000 && <p className="tag">Price may have changed</p>}
         {owner && <><div className="actions">
           {item.chosen_option_id === option.id ? <strong>Chosen ✓</strong> : <button disabled={w.busy} onClick={() => { void w.run(async () => { await saveItem(item.id, { chosen_option_id: option.id }); await refresh(); }); }}>Choose this</button>}
-          <button disabled={w.busy} onClick={() => setEditing(option.id)}>Edit</button>
+          <button disabled={w.busy} onClick={() => openEditStore(option.id)}>Edit</button>
           <button className="danger" onClick={() => document.getElementById(`remove-${option.id}`)?.querySelector('button')?.focus()}>Remove</button>
         </div>
-          {editing === option.id && <OptionForm itemId={item.id} previous={option} history={storeHistory} onCancel={() => setEditing(null)} onSaved={refresh} />}
+          {editing === option.id && <OptionForm ref={editStoreForm} itemId={item.id} previous={option} history={storeHistory} onCancel={() => setEditing(null)} onSaved={refresh} />}
         </>}
       </motion.article>;
     })}

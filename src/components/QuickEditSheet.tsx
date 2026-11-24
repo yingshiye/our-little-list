@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type FormEvent, type ReactNode } from 'react';
 import { motion } from 'motion/react';
 import { enter, liftIn, settled } from '../motion';
 import { FocusError } from './Feedback';
@@ -30,6 +30,26 @@ export function QuickEditSheet({ title, trigger, busy, error, feedback, onClose,
       });
     };
   }, [trigger]);
+
+  // Lift the bottom sheet above the iOS keyboard so the field stays visible without scrolling.
+  useEffect(() => {
+    const dialog = ref.current;
+    const view = dialog?.ownerDocument?.defaultView;
+    const viewport = view?.visualViewport;
+    if (!dialog || !view || !viewport) return;
+    const follow = () => {
+      const offset = viewport.scale === 1 ? view.innerHeight - viewport.height - viewport.offsetTop : 0;
+      dialog.style.setProperty('--sheet-keyboard', `${Math.max(0, offset)}px`);
+      dialog.style.setProperty('--sheet-viewport-height', `${viewport.height}px`);
+    };
+    follow();
+    viewport.addEventListener('resize', follow);
+    viewport.addEventListener('scroll', follow);
+    return () => {
+      viewport.removeEventListener('resize', follow);
+      viewport.removeEventListener('scroll', follow);
+    };
+  }, []);
 
   function dismiss() {
     if (!busy) onClose();

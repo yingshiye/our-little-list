@@ -240,7 +240,7 @@ export function StoreNameField({ value, history, onChange, onSelect = onChange, 
   onBlur?: () => void;
 }) {
   const query = value?.trim().toLowerCase() ?? '';
-  const suggestions = storeNames(history).filter(name => name.toLowerCase().includes(query)).slice(0, 6);
+  const suggestions = storeNames(history).filter(name => name.toLowerCase().includes(query) && name.trim().toLowerCase() !== query).slice(0, 6);
   return <div className="store-name-field">
     <Field label="Store"><input name="store-name" autoComplete="off" value={value ?? ''} onChange={e => onChange(e.target.value)} onBlur={onBlur} /></Field>
     {suggestions.length > 0 && <div className="form-pills store-suggestions" role="group" aria-label="Previously used stores">
