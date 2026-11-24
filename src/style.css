@@ -95,6 +95,7 @@ nav a.active { background-color: var(--selected); }
 .tab-underline { position: absolute; right: 5px; bottom: 0; left: 5px; height: 4px; border-radius: 4px; background-color: var(--personal, var(--accent)); pointer-events: none; }
 [role='alert'] { color: var(--accent); overflow-wrap: anywhere; animation: fade-in var(--dur-base) var(--ease-out) both; }
 textarea { min-height: 100px; resize: vertical; }
+textarea.auto-grow { min-height: 44px; max-height: 40dvh; resize: none; line-height: 1.4; field-sizing: content; }
 .field { display: grid; gap: 6px; min-width: 0; } .form-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 10px; }
 .form-pills { display: flex; flex-wrap: wrap; gap: 8px; }
 .radio-pills { margin: 0; }
@@ -123,7 +124,16 @@ dt { color: var(--muted); font-size: .85rem; } dd { margin: 4px 0 0; overflow-wr
 .option-card .actions { align-items: center; }
 .option-card h3 { margin-bottom: 4px; overflow-wrap: anywhere; }
 .option-variant { margin: 0 0 8px; }
-.option-form { margin-top: 16px; } .checkbox { display: flex; gap: 10px; min-height: 44px; align-items: center; } .checkbox input { width: 22px; } .confirmation { border: 1px solid var(--accent); padding: 10px; margin: 12px 0; border-radius: 8px; } .delete-item { margin-top: 24px; } .readonly { display: grid; gap: 14px; white-space: pre-wrap; }
+.option-form { margin-top: 16px; } .checkbox { display: flex; gap: 10px; min-height: 44px; align-items: center; } .checkbox input { width: 22px; } .confirmation { border: 1px solid var(--accent); padding: 10px; margin: 12px 0; border-radius: 8px; } .delete-item { margin-top: 24px; } .readonly { display: grid; gap: 0; white-space: pre-wrap; margin: 12px 0; }
+.readonly > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; min-height: 44px; padding-block: 8px; border-bottom: 1px solid var(--border); }
+.readonly > div:last-child { border-bottom: 0; }
+.readonly dt, .readonly dd { margin: 0; font-size: 1rem; }
+.readonly dd { text-align: end; color: var(--text); }
+.readonly > .readonly-notes { display: grid; justify-content: stretch; gap: 4px; }
+.readonly > .readonly-notes dd { text-align: start; }
+.option-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; }
+.option-head h3 { margin: 0; }
+.option-meta a { color: inherit; }
 .option-form, .option-card[tabindex="-1"] { scroll-margin-top: 8px; }
 .option-more > div { display: grid; gap: 12px; margin-top: 8px; }
 .confirmation p { margin: 0 0 8px; }

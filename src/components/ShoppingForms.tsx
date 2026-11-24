@@ -23,6 +23,11 @@ export const linkInputProps = { autoCapitalize: 'none', autoCorrect: 'off', spel
 export function Amount({ name, value, required = false, max }: { name: string; value?: number | null; required?: boolean; max?: number }) { return <input name={name} type="number" inputMode="decimal" min="0" max={max} step="any" defaultValue={value ?? ''} required={required} />; }
 export function CurrencySelect({ name, value }: { name: string; value?: Currency | null }) { return <select name={name} defaultValue={value ?? 'USD'}><option>USD</option><option>CNY</option></select>; }
 const num = (f: FormData, key: string) => Number(f.get(key));
+// Browsers without CSS field-sizing grow the box as you type.
+function fitTextarea(field: HTMLTextAreaElement) {
+  field.style.height = 'auto';
+  if (field.scrollHeight) field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
+}
 const nullableNum = (f: FormData, key: string) => f.get(key) === '' || f.get(key) === null ? null : num(f, key);
 const str = (f: FormData, key: string) => String(f.get(key) ?? '').trim();
 function revealConfirmation(node: HTMLDivElement | null) {
@@ -207,7 +212,7 @@ export function ItemForm({ item, refresh, onSaved }: { item: Item; refresh: () =
       </div>
     </div>
     <RadioPills label="Priority" name="priority" labels={priorities} selected={priority} onChange={setPriority} />
-    <Field label="Notes"><textarea name="notes" defaultValue={item.notes ?? ''} /></Field>
+    <Field label="Notes"><textarea name="notes" rows={1} className="auto-grow" defaultValue={item.notes ?? ''} onInput={e => fitTextarea(e.currentTarget)} /></Field>
     <RadioPills label="Status" name="status" labels={statuses} selected={status} onChange={setStatus} />
     {['ordered', 'arrived'].includes(status) && <fieldset><legend>Actual total spent (including shipping)</legend><Field label="Actual amount"><Amount name="actual" value={item.actual_amount} /></Field><Field label="Actual currency"><CurrencySelect name="actualCurrency" value={item.actual_currency} /></Field></fieldset>}
     <WritingControl busy={w.busy}><button type="submit" aria-disabled={w.busy}>Save item</button></WritingControl>{notice.feedback}{w.error && <FocusError message={w.error} />}

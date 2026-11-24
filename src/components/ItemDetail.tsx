@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { motion } from 'motion/react';
 import { Link, useLocation } from 'react-router-dom';
@@ -151,26 +151,25 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
       const mapUrl = option.channel === 'in_person' ? safeUrl(option.map_url) : undefined;
       const justAdded = option.id === addedStoreId;
       const summarized = summaryOption?.id === option.id;
+      const badges = [!owner && item.chosen_option_id === option.id && 'Chosen', lowest.includes(option.id) && 'Lowest'].filter(Boolean) as string[];
+      const online = !summarized && option.channel === 'online';
       return <motion.article className="option-card" key={option.id} ref={justAdded ? addedStoreCard : undefined} tabIndex={justAdded ? -1 : undefined}
         initial={index < 4 ? liftIn : false} animate={settled} transition={{ ...enter, delay: stagger(index + 1, 6) }}>
-        <h3>{storeTitle(option)}</h3>
+        <div className="option-head"><h3>{storeTitle(option)}</h3>{badges.length > 0 && <div className="tags">{badges.map(label => <span key={label}>{label}</span>)}</div>}</div>
         {justAdded && storeNotice.feedback}
         {option.variant && <p className="option-variant">{option.variant}</p>}
-        <div className="tags">
-          {!owner && item.chosen_option_id === option.id && <span>Chosen</span>}
-          {lowest.includes(option.id) && <span>Lowest</span>}
-        </div>
         {hasPrice(option)
-          ? <p>{!summarized && `${option.currency === 'CNY' ? '¥' : '$'}${option.price.toFixed(2)} · `}{formatUSD(optionCost(option, item.quantity, list))} total for {item.quantity}</p>
-          : !summarized && <p className="tag">Add a price to include this store in your budget.</p>}
-        {(!summarized || option.channel === 'in_person') && <p>
-          {!summarized && (option.channel === 'online' ? 'Online' : 'In person')}
-          {option.channel === 'in_person' && <>{!summarized && <br />}{option.address || 'Address not entered'}<br />{option.hours_note}</>}
+          ? <p>{[!summarized && `${option.currency === 'CNY' ? '¥' : '$'}${option.price.toFixed(2)}`, `${formatUSD(optionCost(option, item.quantity, list))} total for ${item.quantity}`, online && 'Online'].filter(Boolean).join(' · ')}</p>
+          : <>
+            {!summarized && <p className="tag">Add a price to include this store in your budget.</p>}
+            {online && <p>Online</p>}
+          </>}
+        {option.channel === 'in_person' && <p>
+          {!summarized && <>In person<br /></>}{option.address || 'Address not entered'}<br />{option.hours_note}
         </p>}
         {(tax || shipping) && <p>{[tax, shipping].filter(Boolean).join(' · ')}</p>}
-        {!summarized && productUrl && <p><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a></p>}
         {mapUrl && <p><a href={mapUrl} target="_blank" rel="noopener noreferrer">Open map ↗</a></p>}
-        <p className="hint">Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
+        <p className="hint option-meta">{!summarized && productUrl && <><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a> · </>}Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
         {Date.now() - checked.getTime() > 2 * 86400000 && <p className="tag">Price may have changed</p>}
         {owner && <div className="actions">
           {item.chosen_option_id === option.id ? <strong>Chosen ✓</strong> : <button disabled={w.busy} onClick={() => { void w.run(async () => { await saveItem(item.id, { chosen_option_id: option.id }); await refresh(); }); }}>Choose this</button>}
@@ -189,7 +188,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
       <strong>Edit details</strong><span>{priorities[item.priority]} · Qty {item.quantity} · {statuses[item.status]}</span>
     </>}>
       <ItemForm item={item} refresh={refresh} onSaved={button => details.current?.reveal(button)} />
-    </FocusableDisclosure> : <dl className="readonly">{[['Priority', priorities[item.priority]], ['Quantity', item.quantity], ['Notes', item.notes ?? '—'], ['Status', statuses[item.status]], ...(['ordered', 'arrived'].includes(item.status) ? [['Actual spent', item.actual_amount != null ? `${item.actual_currency} ${item.actual_amount.toFixed(2)}` : 'Not entered']] : [])].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
+    </FocusableDisclosure> : <dl className="readonly">{([['Priority', priorities[item.priority]], ['Quantity', item.quantity], ['Status', statuses[item.status]], ...(['ordered', 'arrived'].includes(item.status) ? [['Actual spent', item.actual_amount != null ? `${item.actual_currency} ${item.actual_amount.toFixed(2)}` : 'Not entered']] : [])] as [string, ReactNode][]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}{item.notes?.trim() && <div className="readonly-notes"><dt>Notes</dt><dd>{item.notes}</dd></div>}</dl>}
     {w.error && <FocusError message={w.error} />}
   </>;
   const dangerZone = owner && <section className="delete-item"><h2>Danger zone</h2>

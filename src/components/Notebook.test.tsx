@@ -290,7 +290,7 @@ it('renders separate store titles and variants, a price-check timestamp, and onl
     { ...option, store: null, url: 'https://www.amazon.com/product', currency: 'USD', tax_rate: 11, shipping_amount: 0, price_checked_at: stamp },
     { ...option, id: 'other', store: null, url: null, shipping_amount: null },
   ]);
-  expect(html).toContain('<h3>amazon.com</h3><p class="option-variant">Blue</p>');
+  expect(html).toContain('<h3>amazon.com</h3><div class="tags"><span>Chosen</span></div></div><p class="option-variant">Blue</p>');
   expect(html).toContain('<h3>Store</h3>');
   expect(html).toContain('11% tax · Free shipping');
   expect(html).toContain(`<time dateTime="${stamp}" title="${new Date(stamp).toLocaleString()}">just now</time>`);
