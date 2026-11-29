@@ -7,7 +7,7 @@ import { readActivity as readStorage, rememberActivity as writeStorage } from '.
 import { latestFromOthers, reactionSummary, type SocialData } from '../lib/social';
 import type { Item, List, Option, Photo, Profile } from '../lib/types';
 import { card, enter, fadeIn, fadeOut, flip, layout, row, stagger, visible as opaque } from '../motion';
-import { statuses, priorities } from './ItemLabels';
+import { statuses, priorities, StatusTag } from './ItemLabels';
 import { Icon } from './Feedback';
 import { Avatar } from './Avatar';
 import { RollingCount } from './MotionFeedback';
@@ -239,7 +239,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
                     <div className="wish-card-copy">
                       <strong><Link className="wish-card-link" state={{ from }} to={`/items/${item.id}`}><span>{item.name}</span></Link></strong>
                       <div className="wish-card-price">{price ?? priceLink(item)}</div>
-                      <div className="tags"><span className="tag-priority"><span aria-hidden="true">{priorityIcons[item.priority]} </span>{priorities[item.priority]}</span>{item.status !== 'want' && <span className="tag-status">{statuses[item.status]}</span>}</div>
+                      <div className="tags"><span className="tag-priority"><span aria-hidden="true">{priorityIcons[item.priority]} </span>{priorities[item.priority]}</span>{item.status !== 'want' && <StatusTag status={item.status} />}</div>
                       {ownerBadge(item)}
                       {cardSocial(item.id)}
                     </div>

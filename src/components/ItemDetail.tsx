@@ -8,7 +8,7 @@ import { deletePhoto, replacePhoto, uploadPhoto } from '../lib/photos';
 import { deleteItem, deleteOption, saveErrorMessage, saveItem } from '../lib/shopping';
 import { formatStoreShipping, relativeTime, safeUrl, storeTitle } from '../lib/stores';
 import { enter, liftIn, settled, stagger } from '../motion';
-import { priorities, statuses } from './ItemLabels';
+import { priorities, statuses, StatusTag } from './ItemLabels';
 import { ItemPrice } from './ItemPrice';
 import { ItemQuickEdit } from './ItemQuickEdit';
 import { ItemTalk, type SocialPeople } from './ItemTalk';
@@ -138,7 +138,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
       {!chat && !owner && <div className="overview-price">{price}</div>}
       {(!owner || chat) && (chosen ? <a href="#where-to-buy"><Icon kind="store" />{storeTitle(chosen)}</a>
         : <a href="#where-to-buy"><Icon kind="store" />No store picked <span aria-hidden="true">↓</span></a>)}
-      <div className="tags"><span>{priorities[item.priority]}</span><span className="tag-status">{statuses[item.status]}</span></div>
+      <div className="tags"><span>{priorities[item.priority]}</span><StatusTag status={item.status} /></div>
       {item.notes && <p className="overview-notes">{item.notes}</p>}
     </section>
     <h2 id="where-to-buy" tabIndex={-1}>Where to buy</h2>{!options.length && <p>No stores yet.</p>}

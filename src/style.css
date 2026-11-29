@@ -22,6 +22,9 @@
   --shadow-paper-2: 0 4px 9px #76544124, 3px 5px 0 #76544116;
   --budget-over: #b94b3c;
   --budget-warning: #94382c;
+  --status-red: #f6d5d0;
+  --status-green: #d6e9cd;
+  --status-yellow: #f8e7a1;
   --skeleton-base: #e8dfcf;
   --skeleton-highlight: #fffdf5b3;
   --dur-highlight: 1.2s;
@@ -63,6 +66,9 @@
     --shadow-paper-2: 0 3px 6px #2c221920, 3px 4px 0 #2c221914;
     --budget-over: #ec917f;
     --budget-warning: #ffb1a2;
+    --status-red: #6b322b;
+    --status-green: #2f5233;
+    --status-yellow: #5e4d14;
     --skeleton-base: #454438;
     --skeleton-highlight: #c5bfaf33;
   }
@@ -275,6 +281,9 @@ dt { color: var(--muted); font-size: .85rem; } dd { margin: 4px 0 0; overflow-wr
   .item-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 .tags .tag-status { background: var(--selected); border-style: solid; }
+.tags .tag-status[data-status='ordered'] { background: var(--status-yellow); }
+.tags .tag-status[data-status='arrived'] { background: var(--status-green); }
+.tags .tag-status:is([data-status='cancelled'], [data-status='returned']) { background: var(--status-red); }
 
 .item-talk { margin: 24px 0; min-width: 0; }
 .item-talk-chat { margin-block: 12px; }
