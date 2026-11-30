@@ -3,7 +3,20 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ItemCollection } from './ItemCollection';
+import { StatusTag } from './ItemLabels';
 import type { Item, List, Option, Photo } from '../lib/types';
+
+it('labels every status and hides the Arrived checkmark from assistive technology', () => {
+  for (const [status, label] of [
+    ['want', 'To buy'], ['ordered', 'Ordered'], ['arrived', 'Arrived'], ['cancelled', 'Cancelled'], ['returned', 'Returned'],
+  ] as const) {
+    const html = renderToStaticMarkup(<StatusTag status={status} />);
+    expect(html).toContain(`data-status="${status}"`);
+    expect(html).toContain(`>${label}</span>`);
+    if (status === 'arrived') expect(html).toContain('<span aria-hidden="true">✓ </span>');
+    else expect(html).not.toContain('✓');
+  }
+});
 
 const hooks = vi.hoisted(() => ({ state: [] as unknown[], index: 0, active: false }));
 const mocks = vi.hoisted(() => ({ usePhotoUrls: vi.fn() }));

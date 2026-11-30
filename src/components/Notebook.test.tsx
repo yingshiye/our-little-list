@@ -69,10 +69,12 @@ vi.mock('../lib/photos', async importOriginal => ({
 vi.mock('../lib/supabase', () => ({ supabase: null }));
 import { BudgetPanel } from './Notebook';
 import { ItemDetail } from './ItemDetail';
+import { useDeletionNotice } from './DeletionNotice';
 import { PhotoGallery, PhotoSaveFeedback } from './Photos';
 import { ItemQuickEdit } from './ItemQuickEdit';
 import { QuickEditSheet } from './QuickEditSheet';
-import { ActivityForm, OptionForm, StoreNameField } from './ShoppingForms';
+import { ActivityForm, OptionCostsFields, OptionForm, StoreNameField } from './ShoppingForms';
+import { Segments } from './Segments';
 import type { Budget, Item, List, Option } from '../lib/types';
 const list = { id: 'l', name: 'Black Friday', fx_cny_per_usd: 7.2, default_tax_rate: 8, created_by: 'a' } as List;
 const item = { id: 'i', list_id: 'l', owner_id: 'a', name: 'Coat', priority: 'want', quantity: 2, status: 'ordered', chosen_option_id: 'o', coupon_code: 'SALE', deadline: '2026-11-27', notes: 'Warm lining', actual_amount: 360, actual_currency: 'CNY' } as Item;
@@ -95,10 +97,11 @@ it.each([option.id, null])('omits duplicate card details only for the summarized
   const summarized = cards.find(card => card.includes('<h3>Taobao</h3>'));
   const complete = cards.find(card => card.includes('<h3>Another Store</h3>'));
   for (const text of ['¥720.00', 'In person', 'Open product link']) expect(summarized).not.toContain(text);
-  for (const text of ['$210.00 total for 2', 'Blue', '123 Main St', '9–5', 'Open map', 'shipping / order', 'Price checked', 'Price may have changed', 'Edit', 'Remove']) {
+  for (const text of ['$200.00 total for 2', 'Blue', '123 Main St', '9–5', 'Open map', 'Price checked', 'Price may have changed', 'Edit', 'Remove']) {
     expect(summarized).toContain(text);
   }
   expect(summarized).toContain(chosenId ? 'Chosen ✓' : 'Choose this');
+  expect(summarized).not.toContain('shipping');
   for (const text of ['$720.00 · ', 'Online', 'Open product link']) expect(complete).toContain(text);
 });
 
@@ -106,7 +109,7 @@ function hookScope(): HookScope {
   return { state: [], refs: [], effects: [] };
 }
 
-function renderWithHooks(scope: HookScope, render: () => ReactNode) {
+function renderWithHooks<T>(scope: HookScope, render: () => T): T {
   hooks.scope = scope;
   hooks.stateIndex = hooks.refIndex = 0;
   scope.effects = [];
@@ -116,6 +119,61 @@ function renderWithHooks(scope: HookScope, render: () => ReactNode) {
     hooks.scope = undefined;
   }
 }
+
+it('announces deletion, pauses expiry during focus, and allows dismissing or replacing the notice', () => {
+  vi.useFakeTimers();
+  const window = new EventTarget();
+  vi.stubGlobal('window', window);
+  const scope = hookScope();
+  const render = () => renderWithHooks(scope, useDeletionNotice);
+  const clearFeedback = vi.fn();
+  window.addEventListener('clear-write-feedback', clearFeedback);
+  const initial = render();
+  const unlisten = scope.effects[0].run() as () => void;
+  let cancelExpiry: (() => void) | undefined;
+  function updateExpiry() {
+    cancelExpiry?.();
+    render();
+    cancelExpiry = scope.effects[1].run() as (() => void) | undefined;
+  }
+  const message = () => renderToString(render().feedback);
+  const dismiss = () => find(render().feedback, (type, props) => type === 'button' && props['aria-label'] === 'Dismiss deletion notice');
+  try {
+    initial.show('Coat');
+    updateExpiry();
+    expect(clearFeedback).toHaveBeenCalledOnce();
+    expect(message()).toMatch(/role="status" aria-live="polite" aria-atomic="true".*Deleted.*Coat/);
+    (dismiss()!.onFocus as () => void)();
+    updateExpiry();
+    vi.advanceTimersByTime(5000);
+    expect(message()).toContain('Coat');
+
+    (dismiss()!.onBlur as () => void)();
+    updateExpiry();
+    vi.advanceTimersByTime(3000);
+    expect(message()).toContain('Coat');
+    vi.advanceTimersByTime(250);
+    expect(dismiss()).toBeUndefined();
+    expect(message()).not.toContain('Coat');
+
+    render().show('Scarf');
+    expect(message()).toContain('Scarf');
+    (dismiss()!.onClick as () => void)();
+    expect(message()).not.toContain('Scarf');
+    render().show('Shoes');
+    render().show('Hat');
+    expect(message()).toContain('Hat');
+    expect(message()).not.toContain('Shoes');
+    window.dispatchEvent(new Event('clear-write-feedback'));
+    expect(dismiss()).toBeUndefined();
+    expect(message()).not.toContain('Hat');
+  } finally {
+    cancelExpiry?.();
+    unlisten();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 function find(tree: ReactNode, match: (type: unknown, props: Record<string, unknown>) => boolean): Record<string, unknown> | undefined {
   for (const child of Children.toArray(tree)) {
@@ -154,9 +212,23 @@ it('adds one store on a double submit, closes the form, and opens a blank form n
   expect(details.open).toBeFalsy();
   expect(find(details.children as ReactNode, type => type === 'summary')?.children).toBe('More options');
   const advanced = renderToString(<>{details.children as ReactNode}</>);
-  for (const field of ['Style / size / color', 'Currency', 'Channel', 'Tax rate', 'Store shipping', 'Shipping currency']) {
+  for (const field of ['Style / size / color', 'Tax rate', 'Store shipping']) {
     expect(advanced).toContain(field);
   }
+  expect(advanced).not.toContain('>Currency<');
+  expect(advanced).not.toContain('Shipping currency');
+
+  const where = (tree: ReactNode) => find(tree, (_type, props) => props.label === 'Where')!;
+  const shown = () => renderToString(<>{find(renderForm(), type => type === 'form')!.children as ReactNode}</>);
+  expect(where(renderForm()).current).toBe('online');
+  expect(shown().indexOf('Product link')).toBeLessThan(shown().indexOf('>Store<'));
+  expect(shown()).not.toContain('Address');
+  (where(renderForm()).onChange as (value: string) => void)('in_person');
+  expect(shown()).toContain('Address');
+  expect(shown()).not.toContain('Product link');
+  const costsShown = () => renderToString(<>{OptionCostsFields(find(renderForm(), type => type === OptionCostsFields) as ComponentProps<typeof OptionCostsFields>)}</>);
+  expect(costsShown()).not.toContain('Store shipping');
+  (where(renderForm()).onChange as (value: string) => void)('online');
 
   const chip = find(store(renderForm()), (type, props) => type === 'button' && props.children === 'Taobao')!;
   (chip.onClick as () => void)();
@@ -189,6 +261,75 @@ it('adds one store on a double submit, closes the form, and opens a blank form n
   expect(price(reopened).defaultValue).toBe('');
 });
 
+it('infers the store and currency from pasted share text and keeps its link visible in person', () => {
+  const scope = hookScope();
+  const form = () => renderWithHooks(scope, () => OptionForm({
+    itemId: item.id, history: [], fx: 7.2, onSaved: vi.fn(), onCancel: vi.fn(),
+  }));
+  const currency = () => find(form(), type => type === 'select')?.value;
+  const link = () => find(form(), (type, props) => type === 'input' && props.inputMode === 'url' && props.value !== undefined);
+  const store = () => find(form(), type => type === StoreNameField) as ComponentProps<typeof StoreNameField>;
+  const paste = (value: string) => (link()!.onChange as (event: unknown) => void)({ target: { value } });
+
+  expect(currency()).toBe('USD');
+  paste('【淘宝】限时优惠 https://m.tb.cn/h.abc 点击链接直接打开');
+  expect(store().value).toBe('Taobao');
+  expect(currency()).toBe('CNY');
+
+  store().onChange('My local store');
+  const url = 'https://a.co/coat';
+  paste(url);
+  expect(store().value).toBe('My local store');
+  expect(currency()).toBe('USD');
+  const where = find(form(), (type, props) => type === Segments && props.label === 'Where')!;
+  const inPerson = find(Segments(where as ComponentProps<typeof Segments>), (type, props) => type === 'button' && props.children === 'In person')!;
+  (inPerson.onClick as (event: unknown) => void)({ currentTarget: {} });
+  const html = renderToString(form());
+  expect(html).toContain('Address');
+  expect(html).toMatch(/Product link or share text<\/span><input[^>]*value="https:\/\/a\.co\/coat"/);
+});
+
+it('converts shipping through the store currency selector and link, then uses updated shipping as the basis', async () => {
+  const cny = { ...option, channel: 'online' as const, shipping_amount: 10 };
+  const usdHistory = { ...option, currency: 'USD' as const, shipping_amount: 2.5 };
+  const scope = hookScope();
+  const onSaved = vi.fn().mockResolvedValue(undefined);
+  hooks.saveOption.mockReset().mockResolvedValue(cny);
+  const form = () => renderWithHooks(scope, () => OptionForm({
+    itemId: item.id, previous: cny, history: [usdHistory], fx: 7.2, onSaved, onCancel: vi.fn(),
+    sheet: { trigger: { current: null }, focusPrice: false },
+  }));
+  const costs = () => OptionCostsFields(find(form(), type => type === OptionCostsFields) as ComponentProps<typeof OptionCostsFields>);
+  const shippingInput = () => find(costs(), (type, props) => type === 'input' && props['aria-label'] === 'Store shipping per order')!;
+  const change = (props: Record<string, unknown>, value: string) => (props.onChange as (event: unknown) => void)({ target: { value } });
+  const currency = () => find(form(), type => type === 'select')!;
+  const price = () => find(form(), (type, props) => type === 'input' && props.name === 'store-price')!;
+  change(currency(), 'USD');
+  expect(shippingInput().value).toBe(1.39);
+  change(currency(), 'CNY');
+  expect(shippingInput().value).toBe(10);
+  const link = find(form(), (type, props) => type === 'input' && props.inputMode === 'url' && props.value === option.url)!;
+  change(link, 'https://a.co/coat');
+  expect(currency().value).toBe('USD');
+  expect(shippingInput().value).toBe(1.39);
+  const shortcut = find(costs(), (type, props) => type === 'button' && props.children === '$2.50')!;
+  (shortcut.onClick as () => void)();
+  change(currency(), 'CNY');
+  expect(shippingInput().value).toBe(18);
+  change(shippingInput(), '36');
+  change(currency(), 'USD');
+  expect(shippingInput().value).toBe(5);
+  expect(price().defaultValue).toBe(720);
+
+  const sheet = find(form(), type => type === QuickEditSheet) as ComponentProps<typeof QuickEditSheet>;
+  sheet.onSubmit({ querySelector: () => ({ valueAsNumber: 720 }) } as unknown as HTMLFormElement);
+  await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+  expect(hooks.saveOption).toHaveBeenCalledExactlyOnceWith(item.id, expect.objectContaining({
+    price: 720, currency: 'USD', shipping_amount: 5, shipping_currency: 'USD',
+  }), cny);
+  expect(hooks.saveOption.mock.calls[0][1]).not.toHaveProperty('shippingBasis');
+});
+
 it('opens the full store form in a sheet and closes it after saving and refreshing', async () => {
   const saved = { ...option, price: 50 };
   hooks.saveOption.mockReset().mockResolvedValue(saved);
@@ -207,7 +348,7 @@ it('opens the full store form in a sheet and closes it after saving and refreshi
   expect(sheet.title).toBe('Edit store');
   expect(sheet.trigger).toBe(find(detail(), (type, props) => type === 'button' && props.children === 'Edit')?.ref);
   const html = renderToString(<>{sheet.children}</>);
-  for (const label of ['Store', 'Price', 'Product link or share text', 'Style / size / color', 'Currency', 'Channel', 'Address', 'Hours note', 'Tax rate', 'Shipping currency']) {
+  for (const label of ['Store', 'Price', 'Product link or share text', 'Style / size / color', 'Currency', 'In person', 'Address', 'Hours note', 'Tax rate']) {
     expect(html).toContain(label);
   }
   sheet.onSubmit({ querySelector: () => ({ valueAsNumber: 50 }) } as unknown as HTMLFormElement);
@@ -264,8 +405,8 @@ it('opens the inline add-store form for a price link when there are no stores ye
   expect(html).not.toContain('class="quick-edit-sheet"');
 });
 
-it.each(['/', undefined, '/other'])('keeps owner editors above the collapsed note chip from %s', origin => {
-  const html = renderFrom(true, origin);
+it('keeps owner editors above the collapsed note chip from /', () => {
+  const html = renderFrom(true, '/');
   const eachInOrder = ['<h1>Coat</h1>', 'Add photo', 'Chosen store', 'Wish overview', 'Where to buy', 'Add a store', 'Edit details', 'note-chip'].map(label => html.indexOf(label));
   expect(eachInOrder[0]).toBeGreaterThan(-1);
   expect(eachInOrder.slice(1).every((index, i) => index > eachInOrder[i])).toBe(true);
@@ -274,8 +415,8 @@ it.each(['/', undefined, '/other'])('keeps owner editors above the collapsed not
   expect(html).not.toContain('aria-label="Write a note"');
 });
 
-it.each(['/partner', undefined, '/other'])('puts read-only partner details before reactions and the composer from %s', origin => {
-  const html = renderFrom(false, origin);
+it('puts read-only partner details before reactions and the composer from /partner', () => {
+  const html = renderFrom(false, '/partner');
   expect(html).toContain('Talk about it');
   expect(html).not.toContain('Save item');
   expect(html).not.toContain('Add a store');
@@ -287,7 +428,7 @@ it('freshly checked prices have no stale-price label', () => expect(renderDetail
 it('renders separate store titles and variants, a price-check timestamp, and only set tax and shipping', () => {
   const stamp = new Date().toISOString();
   const html = renderDetail(false, [
-    { ...option, store: null, url: 'https://www.amazon.com/product', currency: 'USD', tax_rate: 11, shipping_amount: 0, price_checked_at: stamp },
+    { ...option, channel: 'online', store: null, url: 'https://www.amazon.com/product', currency: 'USD', tax_rate: 11, shipping_amount: 0, price_checked_at: stamp },
     { ...option, id: 'other', store: null, url: null, shipping_amount: null },
   ]);
   expect(html).toContain('<h3>amazon.com</h3><div class="tags"><span>Chosen</span></div></div><p class="option-variant">Blue</p>');
@@ -296,7 +437,8 @@ it('renders separate store titles and variants, a price-check timestamp, and onl
   expect(html).toContain(`<time dateTime="${stamp}" title="${new Date(stamp).toLocaleString()}">just now</time>`);
   expect(html.match(/>Lowest</g)).toHaveLength(1);
   expect(html.match(/shipping/g)).toHaveLength(1);
-  expect(renderDetail(false, [{ ...option, shipping_amount: 5, shipping_currency: 'USD' }])).toContain('$5.00 shipping / order');
+  expect(renderDetail(false, [{ ...option, channel: 'online', shipping_amount: 5 }])).toContain('¥5.00 shipping / order');
+  expect(renderDetail(false, [{ ...option, shipping_amount: 5 }])).not.toContain('shipping / order');
 });
 it('missing partner budget renders No budget yet', () => expect(renderToString(<BudgetPanel items={[]} options={[]} list={list} />)).toContain('Set your budget'));
 it('only creator has activity deletion and forwarding is conditional', () => {

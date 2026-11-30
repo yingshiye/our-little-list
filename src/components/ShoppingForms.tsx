@@ -4,8 +4,10 @@ import { priorities, statuses } from './ItemLabels';
 import { WritingControl } from './MotionFeedback';
 import { QuickEditSheet } from './QuickEditSheet';
 import type { Budget, Currency, Item, List, Option } from '../lib/types';
+import { shippingDraftPatch } from '../lib/money';
 import { uploadPhoto } from '../lib/photos';
 import { createList, deleteList, emptyOption, errorMessage, quickAdd, rollBackQuickAdd, saveBudget, saveErrorMessage, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
+import { Segments } from './Segments';
 import { detectStore, extractShare, formatStoreShipping, latestStoreOption, prefillStore, storeNames } from '../lib/stores';
 export function useWrite() {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -244,7 +246,8 @@ export function saveStoreOption(itemId: string, input: Omit<OptionInput, 'channe
   return saveOption(itemId, {
     ...input,
     channel: input.channel ?? 'online',
-    shipping_currency: input.shipping_currency ?? (input.shipping_amount == null ? null : 'USD'),
+    // Shipping is always in the product's currency.
+    shipping_currency: input.shipping_amount == null ? null : input.currency,
   }, previous);
 }
 
@@ -277,32 +280,53 @@ export function OptionLocationFields({ draft, update }: {
 }
 
 export function OptionCostsFields({ draft, history, update }: {
-  draft: Pick<OptionInput, 'tax_rate' | 'shipping_amount' | 'shipping_currency'>;
+  draft: Pick<OptionInput, 'tax_rate' | 'shipping_amount' | 'currency'> & { channel?: Option['channel'] | null };
   history: readonly Option[];
   update: (patch: Partial<OptionInput>) => void;
 }) {
   const lastTax = latestStoreOption(history, option => option.tax_rate != null)?.tax_rate;
-  const lastShipping = latestStoreOption(history, option => option.shipping_amount != null);
+  const lastShipping = latestStoreOption(history, option => option.shipping_amount != null && option.currency === draft.currency);
+  const taxLabel = 'Tax rate (%) — blank uses activity default';
+  function stepTax(delta: number) {
+    // Round away float noise such as 8.1 + 1 = 9.100000000000001.
+    update({ tax_rate: Math.round(Math.min(30, Math.max(0, (draft.tax_rate ?? 0) + delta)) * 1000) / 1000 });
+  }
   return <>
-    <Field label="Tax rate (%) — blank uses activity default"><input type="number" inputMode="decimal" min="0" max="30" step="any" value={draft.tax_rate ?? ''} onChange={e => update({ tax_rate: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
-    <div className="form-pills" role="group" aria-label="Tax rate shortcuts">
-      <button type="button" onClick={() => update({ tax_rate: 0 })}>0%</button>
-      {lastTax != null && lastTax !== 0 && <button type="button" onClick={() => update({ tax_rate: lastTax })}>{lastTax}%</button>}
+    <div className="field">
+      <span>{taxLabel}</span>
+      <div className="input-with-pills">
+      <div className="quantity-stepper tax-stepper" role="group" aria-label="Tax rate">
+        <button type="button" aria-label="Decrease tax rate" onClick={() => stepTax(-1)}>−</button>
+        <input type="number" aria-label={taxLabel} inputMode="decimal" min="0" max="30" step="any" value={draft.tax_rate ?? ''} onChange={e => update({ tax_rate: e.target.value === '' ? null : Number(e.target.value) })} />
+        <button type="button" aria-label="Increase tax rate" onClick={() => stepTax(1)}>+</button>
+      </div>
+      <div className="form-pills" role="group" aria-label="Tax rate shortcuts">
+        <button type="button" onClick={() => update({ tax_rate: 0 })}>0%</button>
+        {lastTax != null && lastTax !== 0 && <button type="button" onClick={() => update({ tax_rate: lastTax })}>{lastTax}%</button>}
+      </div>
+      </div>
     </div>
-    <Field label="Store shipping per order"><input type="number" inputMode="decimal" min="0" step="any" value={draft.shipping_amount ?? ''} onChange={e => update({ shipping_amount: e.target.value === '' ? null : Number(e.target.value) })} /></Field>
-    <div className="form-pills" role="group" aria-label="Store shipping shortcuts">
-      <button type="button" onClick={() => update({ shipping_amount: 0 })}>Free</button>
-      {lastShipping?.shipping_amount != null && lastShipping.shipping_amount !== 0 && <button type="button"
-        onClick={() => update({ shipping_amount: lastShipping.shipping_amount, shipping_currency: lastShipping.shipping_currency ?? 'USD' })}>
-        {formatStoreShipping(lastShipping.shipping_amount, lastShipping.shipping_currency)}
-      </button>}
-    </div>
-    <Field label="Shipping currency"><select value={draft.shipping_currency ?? ''} onChange={e => update({ shipping_currency: e.target.value as Currency })}><option value="" disabled>USD (default)</option><option>USD</option><option>CNY</option></select></Field><p className="hint">Set shipping from China in activity settings.</p>
+    {draft.channel !== 'in_person' && <>
+      <div className="field">
+        <span>Store shipping per order</span>
+        <div className="input-with-pills">
+          <input aria-label="Store shipping per order" type="number" inputMode="decimal" min="0" step="any" value={draft.shipping_amount ?? ''} onChange={e => update({ shipping_amount: e.target.value === '' ? null : Number(e.target.value) })} />
+          <div className="form-pills" role="group" aria-label="Store shipping shortcuts">
+            <button type="button" onClick={() => update({ shipping_amount: 0 })}>Free</button>
+            {lastShipping?.shipping_amount != null && lastShipping.shipping_amount !== 0 && <button type="button"
+              onClick={() => update({ shipping_amount: lastShipping.shipping_amount })}>
+              {formatStoreShipping(lastShipping.shipping_amount, draft.currency)}
+            </button>}
+          </div>
+        </div>
+      </div>
+      <p className="hint">Set shipping from China in activity settings.</p>
+    </>}
   </>;
 }
 
-export function OptionForm({ itemId, previous, history, onSaved, onCancel, ref, sheet }: {
-  itemId: string; history: readonly Option[]; onSaved: (saved: Option) => Promise<void>;
+export function OptionForm({ itemId, previous, history, fx, onSaved, onCancel, ref, sheet }: {
+  itemId: string; history: readonly Option[]; fx: number; onSaved: (saved: Option) => Promise<void>;
   onCancel: () => void; ref?: Ref<HTMLFormElement>;
 } & (
   | { previous?: undefined; sheet?: undefined }
@@ -311,12 +335,14 @@ export function OptionForm({ itemId, previous, history, onSaved, onCancel, ref, 
   const stored = useRef(previous);
   const pendingStore = useRef(false);
   const [autoStore, setAutoStore] = useState(!previous?.store?.trim());
-  const [draft, setDraft] = useState<Omit<OptionInput, 'channel'> & { channel: Option['channel'] | null }>(() =>
+  const [draft, setDraft] = useState<Omit<OptionInput, 'channel'> & {
+    channel: Option['channel'] | null; shippingBasis?: Pick<OptionInput, 'currency' | 'shipping_amount'>;
+  }>(() =>
     previous ? optionFields(previous) : { ...emptyOption(), channel: null },
   );
   const w = useWrite();
   function update(patch: Partial<OptionInput>) {
-    setDraft(current => ({ ...current, ...patch }));
+    setDraft(current => ({ ...current, ...shippingDraftPatch(current, patch, fx) }));
   }
   function editStore(store: string) {
     setAutoStore(!store.trim());
@@ -337,31 +363,43 @@ export function OptionForm({ itemId, previous, history, onSaved, onCancel, ref, 
   }
   const moreFields = <>
     <Field label="Style / size / color"><input value={draft.variant ?? ''} onChange={e => update({ variant: e.target.value || null })} /></Field>
-    <Field label="Currency"><select value={draft.currency} onChange={e => update({ currency: e.target.value as Currency })}><option>USD</option><option>CNY</option></select></Field>
-    <Field label="Channel"><select value={draft.channel ?? ''} onChange={e => setDraft(current => ({ ...current, channel: (e.target.value || null) as Option['channel'] | null }))}><option value="" disabled>Online (default)</option><option value="online">Online</option><option value="in_person">In person</option></select></Field>
-    {draft.channel === 'in_person' && <OptionLocationFields draft={draft} update={update} />}
     <OptionCostsFields draft={draft} history={history} update={update} />
   </>;
   function submit(form: HTMLFormElement) {
     void w.run(async () => {
-      const input = { ...completeStore(), price: readStorePrice(form) };
+      const { shippingBasis: _basis, ...input } = completeStore();
       validateOptionLink(input.url);
-      const saved = await saveStoreOption(itemId, input, stored.current);
+      const saved = await saveStoreOption(itemId, { ...input, price: readStorePrice(form) }, stored.current);
       stored.current = saved;
       await onSaved(saved);
     });
   }
+  const inPerson = draft.channel === 'in_person';
+  const storeField = <StoreNameField value={draft.store} history={history} onChange={editStore} onSelect={chooseStore} onBlur={completeStore} />;
+  const linkField = <Field label="Product link or share text"><input {...linkInputProps} inputMode="url" value={draft.url ?? ''} onChange={e => {
+    const value = e.target.value;
+    setDraft(current => ({ ...current, ...shippingDraftPatch(current, optionLink(current, value, autoStore), fx) }));
+  }} /></Field>;
   const fields = <>
-    <StoreNameField value={draft.store} history={history} onChange={editStore} onSelect={chooseStore} onBlur={completeStore} />
-    <Field label="Price"><input name="store-price" type="number" inputMode="decimal" min="0" step="any" required defaultValue={previous?.price ? previous.price : ''} /></Field>
-    <Field label="Product link or share text"><input {...linkInputProps} inputMode="url" value={draft.url ?? ''} onChange={e => { const value = e.target.value; setDraft(current => ({ ...current, ...optionLink(current, value, autoStore) })); }} /></Field>
+    <Segments label="Where" choices={{ online: 'Online', in_person: 'In person' }} current={draft.channel ?? 'online'}
+      onChange={channel => update({ channel })} />
+    {/* Online starts with the link because pasting one fills in the store name. */}
+    {!inPerson && linkField}
+    {storeField}
+    {inPerson && <OptionLocationFields draft={draft} update={update} />}
+    {/* A link already entered stays visible, so it is never saved or rejected out of sight. */}
+    {inPerson && draft.url && linkField}
+    <div className="form-row">
+      <Field label="Price"><input name="store-price" type="number" inputMode="decimal" min="0" step="any" required defaultValue={previous?.price ? previous.price : ''} /></Field>
+      <Field label="Currency"><select value={draft.currency} onChange={e => update({ currency: e.target.value as Currency })}><option>USD</option><option>CNY</option></select></Field>
+    </div>
   </>;
   if (sheet) return <QuickEditSheet title="Edit store" trigger={sheet.trigger}
     initialFocus={sheet.focusPrice ? '[name="store-price"]' : undefined}
     busy={w.busy} error={w.error} onClose={onCancel} onSubmit={submit}>
     {fields}
     <details className="disclosure quick-edit-costs" onInvalid={e => { e.currentTarget.open = true; }}>
-      <summary>More: style, currency, tax, shipping</summary>
+      <summary>{inPerson ? 'More: style, tax' : 'More: style, tax, shipping'}</summary>
       <div>{moreFields}</div>
     </details>
   </QuickEditSheet>;

@@ -4,7 +4,8 @@ import { emptyOption } from '../lib/shopping';
 import type { Item, Option } from '../lib/types';
 import { ItemQuickEdit } from './ItemQuickEdit';
 import { QuickEditSheet } from './QuickEditSheet';
-import { StoreNameField } from './ShoppingForms';
+import { OptionCostsFields, StoreNameField } from './ShoppingForms';
+import { Segments } from './Segments';
 
 type HookScope = { state: unknown[]; refs: { current: unknown }[] };
 const mock = vi.hoisted(() => ({
@@ -68,7 +69,7 @@ function setup(chosen?: Option, first?: Option, history = [option]) {
   const editorScope = { state: [], refs: [] };
   const fieldScope = { state: [], refs: [] };
   const dialogScope = { state: [], refs: [] };
-  const editor = () => render(editorScope, () => ItemQuickEdit({ item, chosen, first, history, refresh }));
+  const editor = () => render(editorScope, () => ItemQuickEdit({ item, chosen, first, history, fx: 7.2, refresh }));
   function open(label: string) {
     const button = find(editor(), (type, props) => type === 'button' &&
       (props['aria-label'] === label || Boolean(find(props.children as ReactNode, (tag, child) => tag === 'span' && child.children === label))));
@@ -147,6 +148,30 @@ it('saves the price in the form when Save is tapped immediately after typing', a
   expect(mock.saveOption.mock.calls[0][1]).toMatchObject({ price: 12 });
 });
 
+it('converts and restores shipping in the price sheet while keeping the price input unchanged', async () => {
+  const cny = { ...option, currency: 'CNY' as const, shipping_amount: 10, price: 99 };
+  const editor = setup(cny);
+  editor.open('Price');
+  const shipping = () => find(editor.fields(), type => type === OptionCostsFields)!.props.draft;
+  function choose(currency: 'USD' | 'CNY') {
+    const props = find(editor.fields(), type => type === Segments)!.props as ComponentProps<typeof Segments<'USD' | 'CNY'>>;
+    const button = find(Segments(props), (type, attrs) => type === 'button' && attrs.children === currency)!;
+    (button.props.onClick as (event: unknown) => void)({ currentTarget: {} });
+  }
+  choose('USD');
+  expect(shipping()).toMatchObject({ currency: 'USD', shipping_amount: 1.39 });
+  choose('CNY');
+  expect(shipping()).toMatchObject({ currency: 'CNY', shipping_amount: 10 });
+  choose('USD');
+  expect(find(editor.fields(), (_type, props) => props.name === 'store-price')?.props.defaultValue).toBe(99);
+  editor.submit();
+  await vi.waitFor(() => expect(editor.refresh).toHaveBeenCalledOnce());
+  expect(mock.saveOption).toHaveBeenCalledExactlyOnceWith('item', expect.objectContaining({
+    price: 99, currency: 'USD', shipping_amount: 1.39, shipping_currency: 'USD',
+  }), cny);
+  expect(mock.saveOption.mock.calls[0][1]).not.toHaveProperty('shippingBasis');
+});
+
 it('edits and chooses the first existing option when none is chosen', async () => {
   const editor = setup(undefined, option);
   editor.open('Price');
@@ -157,7 +182,7 @@ it('edits and chooses the first existing option when none is chosen', async () =
 });
 
 it('extracts a pasted share URL and fills in the store and currency', async () => {
-  const editor = setup({ ...option, store: null });
+  const editor = setup({ ...option, store: null, shipping_amount: 2 });
   editor.open('Link');
   const input = find(editor.fields(), type => type === 'input')!;
   expect(input.props).toMatchObject({ autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false, inputMode: 'url' });
@@ -171,6 +196,27 @@ it('extracts a pasted share URL and fills in the store and currency', async () =
   editor.submit();
   await vi.waitFor(() => expect(editor.refresh).toHaveBeenCalledOnce());
   expect(mock.saveOption.mock.calls[0][1]).toMatchObject({ store: 'Taobao', currency: 'CNY', url: 'https://m.tb.cn/h.abc' });
+  expect(mock.saveOption.mock.calls[0][1]).toMatchObject({ price: 20, shipping_amount: 14.4, shipping_currency: 'CNY' });
+});
+
+it.each([
+  [false, 'https://a.co/coat', 'USD', 1.39],
+  [true, 'https://m.tb.cn/h.abc', 'CNY', 10],
+] as const)('saves shipping after a typed link changes the price currency (switched back: %s)', async (switchedBack, url, currency, shipping_amount) => {
+  const cny = { ...option, currency: 'CNY' as const, shipping_amount: 10 };
+  const editor = setup(cny);
+  editor.open('Link');
+  const changeLink = (value: string) => {
+    const input = find(editor.fields(), type => type === 'input')!;
+    (input.props.onChange as (event: unknown) => void)({ target: { value } });
+  };
+  changeLink('https://a.co/coat');
+  if (switchedBack) changeLink(url);
+  editor.submit();
+  await vi.waitFor(() => expect(editor.refresh).toHaveBeenCalledOnce());
+  expect(mock.saveOption).toHaveBeenCalledExactlyOnceWith('item', expect.objectContaining({
+    url, price: 20, currency, shipping_amount, shipping_currency: currency,
+  }), cny);
 });
 
 it('filters store suggestions as you type and saves the name picked in the sheet', async () => {

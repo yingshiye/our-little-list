@@ -1,7 +1,7 @@
 import { Children, isValidElement, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { Item, List } from '../lib/types';
+import type { Item, List, Option } from '../lib/types';
 import { Disclosure } from './Disclosure';
 import { FocusableDisclosure } from './FocusableDisclosure';
 
@@ -58,7 +58,8 @@ vi.mock('../lib/shopping', async importOriginal => ({
   saveBudget: mock.saveBudget,
 }));
 
-import { ActivityForm, ItemForm, QuickAdd } from './ShoppingForms';
+import { emptyOption } from '../lib/shopping';
+import { ActivityForm, ItemForm, OptionCostsFields, QuickAdd } from './ShoppingForms';
 
 function find<P>(tree: ReactNode, type: string, matches: (props: P) => boolean = () => true): P | undefined {
   for (const child of Children.toArray(tree)) {
@@ -68,6 +69,42 @@ function find<P>(tree: ReactNode, type: string, matches: (props: P) => boolean =
     if (nested) return nested;
   }
 }
+
+it('steps tax by one, clamps to 0–30, and handles blanks and decimal rates', () => {
+  const update = vi.fn();
+  const cases = [
+    [8, 'Increase tax rate', 9], [8, 'Decrease tax rate', 7],
+    [30, 'Increase tax rate', 30], [0, 'Decrease tax rate', 0],
+    [29.5, 'Increase tax rate', 30], [0.5, 'Decrease tax rate', 0],
+    [null, 'Increase tax rate', 1], [null, 'Decrease tax rate', 0],
+    [8.1, 'Increase tax rate', 9.1], [1.1, 'Decrease tax rate', 0.1],
+  ] as const;
+  for (const [tax_rate, label, expected] of cases) {
+    update.mockClear();
+    const fields = OptionCostsFields({ draft: { tax_rate, shipping_amount: null, currency: 'USD' }, history: [], update });
+    find<{ 'aria-label': string; onClick: () => void }>(fields, 'button', props => props['aria-label'] === label)!.onClick();
+    expect(update, `${tax_rate} · ${label}`).toHaveBeenCalledExactlyOnceWith({ tax_rate: expected });
+  }
+});
+
+it('offers the latest shipping amount from the current price currency', () => {
+  const usd: Option = { ...emptyOption(), id: 'usd', item_id: 'item', created_at: '2026-11-01', price_checked_at: '', shipping_amount: 4, shipping_currency: 'CNY' };
+  const cny: Option = { ...usd, id: 'cny', created_at: '2026-11-02', currency: 'CNY', shipping_amount: 25, shipping_currency: 'USD' };
+  const olderUsd: Option = { ...usd, id: 'older', created_at: '2026-10-31', shipping_amount: 8 };
+  const update = vi.fn();
+  for (const [currency, label, amount, other] of [
+    ['USD', '$4.00', 4, '¥25.00'], ['CNY', '¥25.00', 25, '$4.00'],
+  ] as const) {
+    update.mockClear();
+    const fields = OptionCostsFields({ draft: { tax_rate: null, shipping_amount: null, currency }, history: [usd, cny, olderUsd], update });
+    const shortcut = (text: string) => find<{ children: string; onClick: () => void }>(fields, 'button', props => props.children === text);
+    expect(shortcut('Free')).toBeDefined();
+    expect(shortcut(other)).toBeUndefined();
+    expect(shortcut('$8.00')).toBeUndefined();
+    shortcut(label)!.onClick();
+    expect(update).toHaveBeenCalledExactlyOnceWith({ shipping_amount: amount });
+  }
+});
 
 beforeEach(() => {
   mock.state.length = mock.refs.length = 0;

@@ -2,9 +2,29 @@ import type { Budget, Currency, Item, List, Option } from './types';
 type Rates = Pick<List, 'fx_cny_per_usd' | 'default_tax_rate'>;
 export const dollars = (amount: number, currency: Currency, fx: number) => currency === 'CNY' ? amount / fx : amount;
 export const formatUSD = (amount: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
+
+type Shipping = Pick<Option, 'currency' | 'shipping_amount'>;
+
+export function shippingDraftPatch<T extends Partial<Shipping>>(
+  draft: Shipping & { shippingBasis?: Shipping }, patch: T, fx: number,
+): T & { shippingBasis?: Shipping; shipping_amount?: number | null } {
+  if ('shipping_amount' in patch) return { ...patch, shippingBasis: undefined };
+  if (!patch.currency || patch.currency === draft.currency || !Number.isFinite(fx) || fx <= 0) return patch;
+  // Keep the amount before the first switch so a rounded display value never becomes the conversion basis.
+  const shippingBasis = draft.shippingBasis ?? { currency: draft.currency, shipping_amount: draft.shipping_amount };
+  const { currency, shipping_amount } = shippingBasis;
+  if (shipping_amount == null) return patch;
+  if (patch.currency === currency) return { ...patch, shippingBasis, shipping_amount };
+  const converted = currency === 'CNY' ? shipping_amount / fx : shipping_amount * fx;
+  return { ...patch, shippingBasis, shipping_amount: Math.round(converted * (1 + Number.EPSILON) * 100) / 100 };
+}
+
+// In-person purchases have no store shipping. A saved amount is kept, so switching back to online restores it.
+export const storeShipping = (option: Pick<Option, 'channel' | 'shipping_amount'>) => option.channel === 'in_person' ? null : option.shipping_amount;
+
 export function optionCost(option: Option, quantity: number, rates: Rates) {
   const unit = option.currency === 'CNY' ? option.price / rates.fx_cny_per_usd : option.price * (1 + (option.tax_rate ?? rates.default_tax_rate) / 100);
-  return unit * quantity + dollars(option.shipping_amount ?? 0, option.shipping_currency ?? 'USD', rates.fx_cny_per_usd);
+  return unit * quantity + dollars(storeShipping(option) ?? 0, option.currency, rates.fx_cny_per_usd);
 }
 // A price of 0 means "link saved, price not entered yet" (options.price is NOT NULL in the database). Such options never count toward budgets or Lowest.
 export const hasPrice = (option: Option) => option.price > 0;

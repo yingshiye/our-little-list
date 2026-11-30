@@ -1,12 +1,22 @@
 import { expect, it } from 'vitest';
 import { detectStore, extractShare, latestStoreOption, prefillStore, relativeTime, safeUrl, storeNames, storeTitle } from './stores';
 import type { Option } from './types';
-it.each([
-  ['https://item.taobao.com/a', 'Taobao', 'CNY'], ['https://m.tb.cn/a', 'Taobao', 'CNY'], ['https://e.tb.cn/a', 'Taobao', 'CNY'], ['https://detail.tmall.com/a', 'Tmall', 'CNY'], ['https://item.jd.com/a', 'JD', 'CNY'],
-  ...['amazon.com', 'a.co', 'amzn.to'].map(d => [`https://${d}/a`, 'Amazon', 'USD']),
-  ...Object.entries({ 'bestbuy.com': 'Best Buy', 'target.com': 'Target', 'walmart.com': 'Walmart', 'costco.com': 'Costco', 'nordstrom.com': 'Nordstrom', 'sephora.com': 'Sephora', 'ulta.com': 'Ulta', 'uniqlo.com': 'Uniqlo', 'zara.com': 'Zara', 'apple.com': 'Apple' }).map(([d, s]) => [`https://www.${d}/a`, s, 'USD']),
-  ['https://www.example.com/a', 'example.com', 'USD'], ['https://taobao.com.evil.com', 'taobao.com.evil.com', 'USD'],
-])('detects %s', (url, store, currency) => expect(detectStore(url)).toEqual({ store, currency }));
+it('detects CNY retailers', () => {
+  for (const [url, store] of [
+    ['https://item.taobao.com/a', 'Taobao'], ['https://m.tb.cn/a', 'Taobao'], ['https://e.tb.cn/a', 'Taobao'],
+    ['https://detail.tmall.com/a', 'Tmall'], ['https://item.jd.com/a', 'JD'],
+  ]) expect(detectStore(url), url).toEqual({ store, currency: 'CNY' });
+});
+it('detects USD retailers', () => {
+  for (const [url, store] of [
+    ...['amazon.com', 'a.co', 'amzn.to'].map(d => [`https://${d}/a`, 'Amazon']),
+    ...Object.entries({ 'bestbuy.com': 'Best Buy', 'target.com': 'Target', 'walmart.com': 'Walmart', 'costco.com': 'Costco', 'nordstrom.com': 'Nordstrom', 'sephora.com': 'Sephora', 'ulta.com': 'Ulta', 'uniqlo.com': 'Uniqlo', 'zara.com': 'Zara', 'apple.com': 'Apple' }).map(([d, s]) => [`https://www.${d}/a`, s]),
+  ]) expect(detectStore(url), url).toEqual({ store, currency: 'USD' });
+});
+it('uses the hostname and USD for unknown and imitation domains', () => {
+  expect(detectStore('https://www.example.com/a')).toEqual({ store: 'example.com', currency: 'USD' });
+  expect(detectStore('https://taobao.com.evil.com')).toEqual({ store: 'taobao.com.evil.com', currency: 'USD' });
+});
 it('extracts the first URL from Taobao share text and uses the quoted product name', () => {
   expect(extractShare('【淘宝】限时满300减50 小熊睡衣 https://m.tb.cn/h.Tabc123?tk=AbCd CZ001 「小熊纯棉睡衣」 点击链接直接打开 https://example.com')).toEqual({ url: 'https://m.tb.cn/h.Tabc123?tk=AbCd', name: '小熊纯棉睡衣' });
 });
@@ -68,9 +78,14 @@ it('fills only empty store fields and preserves explicit zeroes and selections',
   expect(prefillStore(empty, 'Target', [{ ...recent, address: null }, old]).address).toBeNull();
 });
 
+it('does not prefill shipping from a price in another currency', () => {
+  const filled = prefillStore({ ...empty, currency: 'CNY' as const }, 'Target', history);
+  expect(filled).toMatchObject({ tax_rate: 11, shipping_amount: null, shipping_currency: null });
+});
+
 it.each([
-  [0, 'just now'], [59, 'just now'], [60, '1 min ago'], [300, '5 min ago'], [3600, '1 hour ago'],
-  [7200, '2 hours ago'], [86400, '1 day ago'], [259200, '3 days ago'], [-60, 'just now'],
+  [0, 'just now'], [59, 'just now'], [60, '1 min ago'], [300, '5 min ago'], [3599, '59 min ago'], [3600, '1 hour ago'],
+  [7200, '2 hours ago'], [86399, '23 hours ago'], [86400, '1 day ago'], [259200, '3 days ago'], [-60, 'just now'],
 ] as const)('formats a price checked %d seconds ago as %s', (seconds, expected) => {
   const timestamp = '2026-11-22T02:31:50Z';
   expect(relativeTime(timestamp, Date.parse(timestamp) + seconds * 1000)).toBe(expected);

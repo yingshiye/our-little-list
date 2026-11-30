@@ -60,13 +60,16 @@ export function latestStoreOption(options: readonly Option[], matches: (option: 
 
 type StoreDefaults = Pick<Option, 'address' | 'map_url' | 'hours_note' | 'tax_rate' | 'shipping_amount' | 'shipping_currency'> & {
   channel: Option['channel'] | null;
+  currency?: Option['currency'];
 };
 
-export function prefillStore<T extends StoreDefaults>(draft: T, name: string, options: readonly Option[]): Omit<T, keyof StoreDefaults> & StoreDefaults {
+export function prefillStore<T extends StoreDefaults>(draft: T, name: string, options: readonly Option[]): Omit<T, keyof StoreDefaults> & Omit<StoreDefaults, 'currency'> & Pick<T, 'currency'> {
   const key = storeKey(name);
   if (!key) return draft;
   const previous = latestStoreOption(options, option => storeKey(option.store) === key);
   if (!previous) return draft;
+  // A shipping amount only carries over between prices in the same currency.
+  const sameCurrency = !draft.currency || draft.currency === previous.currency;
   return {
     ...draft,
     address: draft.address?.trim() ? draft.address : previous.address,
@@ -74,8 +77,8 @@ export function prefillStore<T extends StoreDefaults>(draft: T, name: string, op
     hours_note: draft.hours_note?.trim() ? draft.hours_note : previous.hours_note,
     channel: draft.channel ?? previous.channel,
     tax_rate: draft.tax_rate ?? previous.tax_rate,
-    shipping_amount: draft.shipping_amount ?? previous.shipping_amount,
-    shipping_currency: draft.shipping_currency ?? previous.shipping_currency,
+    shipping_amount: draft.shipping_amount ?? (sameCurrency ? previous.shipping_amount : null),
+    shipping_currency: draft.shipping_currency ?? (sameCurrency ? previous.shipping_currency : null),
   };
 }
 

@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { hasPrice } from '../lib/money';
+import { hasPrice, shippingDraftPatch } from '../lib/money';
 import { emptyOption, saveItem, type OptionInput } from '../lib/shopping';
 import { extractShare, formatStoreShipping, prefillStore, safeUrl, storeTitle } from '../lib/stores';
 import type { Item, Option } from '../lib/types';
@@ -9,28 +9,17 @@ import {
   Field, OptionCostsFields, OptionLocationFields, StoreNameField,
   linkInputProps, optionFields, optionLink, readStorePrice, saveStoreOption, useWrite, validateOptionLink,
 } from './ShoppingForms';
+import { Segments } from './Segments';
 
 const titles = { name: 'Edit item name', price: 'Edit price', store: 'Edit store', link: 'Edit link', where: 'In person' };
 type SheetField = keyof typeof titles;
 type OpenSheet = { field: SheetField; trigger: HTMLButtonElement; option?: Option };
 
-function Segments<Value extends string>({ label, choices, current, busy, onChange }: {
-  label: string;
-  choices: Record<Value, string>;
-  current?: Value;
-  busy?: boolean;
-  onChange: (value: Value, trigger: HTMLButtonElement) => void;
-}) {
-  return <div className="quick-edit-segments" role="group" aria-label={label}>
-    {(Object.keys(choices) as Value[]).map(value => <button key={value} type="button" disabled={busy}
-      aria-pressed={current === value} onClick={event => onChange(value, event.currentTarget)}>{choices[value]}</button>)}
-  </div>;
-}
-
-function ItemSheet({ sheet, item, history, busy, error, feedback, onClose, onName, onOption }: {
+function ItemSheet({ sheet, item, history, fx, busy, error, feedback, onClose, onName, onOption }: {
   sheet: OpenSheet;
   item: Item;
   history: readonly Option[];
+  fx: number;
   busy: boolean;
   error: string;
   feedback: ReactNode;
@@ -40,10 +29,13 @@ function ItemSheet({ sheet, item, history, busy, error, feedback, onClose, onNam
 }) {
   const { field, trigger, option } = sheet;
   const [name, setName] = useState(item.name);
-  const [patch, setPatch] = useState<Partial<OptionInput>>({});
+  const [changes, setChanges] = useState<Partial<OptionInput> & { shippingBasis?: Pick<OptionInput, 'currency' | 'shipping_amount'> }>({});
+  const { shippingBasis: _basis, ...patch } = changes;
   const initial = option ? optionFields(option) : emptyOption();
   const draft = { ...initial, ...patch };
-  const update = (changes: Partial<OptionInput>) => setPatch(current => ({ ...current, ...changes }));
+  const update = (patch: Partial<OptionInput>) => setChanges(current => ({
+    ...current, ...shippingDraftPatch({ ...initial, ...current }, patch, fx),
+  }));
   let fields: ReactNode;
 
   switch (field) {
@@ -56,7 +48,7 @@ function ItemSheet({ sheet, item, history, busy, error, feedback, onClose, onNam
           defaultValue={initial.price > 0 ? initial.price : ''} /></Field>
         <Segments label="Currency" choices={{ USD: 'USD', CNY: 'CNY' }} current={draft.currency} onChange={currency => update({ currency })} />
         <details className="disclosure quick-edit-costs" onInvalid={event => { event.currentTarget.open = true; }}>
-          <summary>More: tax, shipping</summary>
+          <summary>{draft.channel === 'in_person' ? 'More: tax' : 'More: tax, shipping'}</summary>
           <div><OptionCostsFields draft={draft} history={history} update={update} /></div>
         </details>
       </>;
@@ -86,11 +78,12 @@ function ItemSheet({ sheet, item, history, busy, error, feedback, onClose, onNam
     }}>{fields}</QuickEditSheet>;
 }
 
-export function ItemQuickEdit({ item, chosen, first, history, refresh, afterHeading }: {
+export function ItemQuickEdit({ item, chosen, first, history, fx, refresh, afterHeading }: {
   item: Item;
   chosen?: Option;
   first?: Option;
   history: readonly Option[];
+  fx: number;
   refresh: () => Promise<void>;
   afterHeading?: ReactNode;
 }) {
@@ -169,7 +162,7 @@ export function ItemQuickEdit({ item, chosen, first, history, refresh, afterHead
       {!sheet && notice.feedback}
       {!sheet && write.error && <FocusError message={write.error} />}
     </section>
-    {sheet && <ItemSheet sheet={sheet} item={item} history={history} busy={write.busy} error={write.error} feedback={notice.feedback}
+    {sheet && <ItemSheet sheet={sheet} item={item} history={history} fx={fx} busy={write.busy} error={write.error} feedback={notice.feedback}
       onClose={() => { write.clearError(); setSheet(null); }}
       onName={name => save(async () => {
         if (!name) throw new Error('Enter an item name.');

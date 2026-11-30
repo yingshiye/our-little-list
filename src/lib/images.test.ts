@@ -38,3 +38,37 @@ it('provides a readable error when decoding fails', async () => {
   await expect(processImage(file)).rejects.toThrow("Couldn't read this photo. Try a screenshot or a JPG.");
   expect(decode).toHaveBeenCalledWith(file, { imageOrientation: 'from-image' });
 });
+
+it('encodes a resized JPEG and thumbnail, then closes the bitmap', async () => {
+  const bitmap = { width: 1600, height: 4800, close: vi.fn() };
+  const decode = vi.fn().mockResolvedValue(bitmap);
+  const full = new Blob(['full'], { type: 'image/jpeg' });
+  const thumb = new Blob(['thumb'], { type: 'image/jpeg' });
+  const canvases = [full, thumb].map(jpeg => ({
+    width: 0,
+    height: 0,
+    getContext: vi.fn(() => ({ fillStyle: '', fillRect: vi.fn(), drawImage: vi.fn() })),
+    toBlob: vi.fn((callback: BlobCallback) => callback(jpeg)),
+  }));
+  const createElement = vi.fn().mockReturnValueOnce(canvases[0]).mockReturnValueOnce(canvases[1]);
+  vi.stubGlobal('createImageBitmap', decode);
+  vi.stubGlobal('document', { createElement });
+
+  const source = new Blob(['source'], { type: 'image/png' });
+  expect(await processImage(source)).toEqual({ full, thumb, width: 1200, height: 3600 });
+  expect(decode).toHaveBeenCalledExactlyOnceWith(source, { imageOrientation: 'from-image' });
+  expect(createElement.mock.calls).toEqual([['canvas'], ['canvas']]);
+  for (const [canvas, width, height, quality] of [
+    [canvases[0], 1200, 3600, 0.8], [canvases[1], 133, 400, 0.7],
+  ] as const) {
+    expect(canvas).toMatchObject({ width, height });
+    expect(canvas.getContext).toHaveBeenCalledExactlyOnceWith('2d');
+    const context = canvas.getContext.mock.results[0].value;
+    expect(context.fillStyle).toBe('#fff');
+    expect(context.fillRect).toHaveBeenCalledExactlyOnceWith(0, 0, width, height);
+    expect(context.drawImage).toHaveBeenCalledExactlyOnceWith(bitmap, 0, 0, width, height);
+    expect(canvas.toBlob).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 'image/jpeg', quality);
+  }
+  expect(bitmap.close).toHaveBeenCalledOnce();
+  expect(bitmap.close.mock.invocationCallOrder[0]).toBeGreaterThan(canvases[1].toBlob.mock.invocationCallOrder[0]);
+});

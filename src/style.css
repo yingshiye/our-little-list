@@ -115,6 +115,11 @@ textarea.auto-grow { min-height: 44px; max-height: 40dvh; resize: none; line-hei
 .radio-pills input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
 .quantity-stepper { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; width: min(100%, 220px); }
 .quantity-stepper input { text-align: center; }
+.tax-stepper { width: auto; justify-content: start; grid-template-columns: auto 80px auto; gap: 4px; }
+.tax-stepper input { padding-inline: 4px; }
+.input-with-pills { display: flex; align-items: center; gap: 8px; }
+.input-with-pills > input { flex: 1 1 0; }
+.input-with-pills > .form-pills { flex: none; flex-wrap: nowrap; }
 .name-quantity-row { display: flex; align-items: center; gap: 8px; }
 .name-quantity-row > .field { flex: 1 1 0; min-width: 0; }
 .name-quantity-row .quantity-stepper { flex: none; width: auto; grid-template-columns: auto 52px auto; gap: 4px; }
@@ -129,6 +134,9 @@ dt { color: var(--muted); font-size: .85rem; } dd { margin: 4px 0 0; overflow-wr
 .tags, .actions { display: flex; flex-wrap: wrap; gap: 8px; } .tag, .tags > span { font-size: .85rem; border: 1px dashed var(--border); padding: 4px 8px; border-radius: 6px; width: fit-content; }
 .option-card .actions { align-items: center; }
 .option-card h3 { margin-bottom: 4px; overflow-wrap: anywhere; }
+.option-checked { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-block: 4px; }
+.option-checked > p { margin: 0; font-size: .8rem; }
+.option-checked > .tag { padding-inline: 6px; }
 .option-variant { margin: 0 0 8px; }
 .option-form { margin-top: 16px; } .checkbox { display: flex; gap: 10px; min-height: 44px; align-items: center; } .checkbox input { width: 22px; } .confirmation { border: 1px solid var(--accent); padding: 10px; margin: 12px 0; border-radius: 8px; } .delete-item { margin-top: 24px; } .readonly { display: grid; gap: 0; white-space: pre-wrap; margin: 12px 0; }
 .readonly > div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; min-height: 44px; padding-block: 8px; border-bottom: 1px solid var(--border); }
@@ -574,6 +582,7 @@ body:has(.item-detail > .note-composer:not([hidden])) { padding-bottom: 0; }
 .quick-edit-where .quick-edit-segments { justify-self: end; }
 .quick-edit-segments { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border-control); border-radius: 10px; }
 .quick-edit-segments button { border-color: transparent; padding-inline: 10px; border-radius: 7px; }
+:is(.option-form, .quick-edit-fields) > [aria-label="Where"] { justify-self: start; align-self: flex-start; }
 .quick-edit-sheet {
   position: fixed;
   inset: auto 0 var(--sheet-keyboard, 0px);
@@ -599,7 +608,7 @@ body:has(.quick-edit-sheet[open]) { overflow: hidden; }
 .photo-options { display: grid; gap: 8px; }
 .photo-options > .confirmation { margin: 0; }
 .quick-edit-fields { display: grid; gap: 12px; justify-items: start; margin: 0; padding: 0; border: 0; }
-.quick-edit-fields > .field, .quick-edit-fields > .store-name-field, .quick-edit-costs { width: 100%; }
+.quick-edit-fields > .field, .quick-edit-fields > .store-name-field, .quick-edit-fields > .form-row, .quick-edit-costs { width: 100%; }
 .quick-edit-costs > div { display: grid; gap: 8px; }
 .edit-details { margin-block: 16px; }
 .edit-details > summary { width: 100%; flex-wrap: wrap; border: 1px solid var(--border-control); }

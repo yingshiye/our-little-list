@@ -1,13 +1,14 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const db = vi.hoisted(() => ({ calls: [] as { table: string; verb: string; payload?: Record<string, unknown> }[], responses: [] as { data: unknown; error: unknown }[] }));
+const db = vi.hoisted(() => ({ calls: [] as { table: string; verb: string; payload?: Record<string, unknown> }[], responses: [] as { data: unknown; error: unknown }[], eq: vi.fn() }));
 vi.mock('./account', () => ({ client: () => ({ from: (table: string) => {
   const result = () => Promise.resolve(db.responses.shift() ?? { data: { id: 'created' }, error: null });
-  const query = { select: () => query, single: result, eq: () => query, then: (resolve: (value: unknown) => unknown) => result().then(resolve) };
+  const query = { select: () => query, single: result, eq: (field: string, value: string) => { db.eq(table, field, value); return query; }, then: (resolve: (value: unknown) => unknown) => result().then(resolve) };
   return Object.fromEntries(['insert', 'update', 'upsert', 'delete'].map(verb => [verb, (payload?: Record<string, unknown>) => { db.calls.push({ table, verb, payload }); return query; }]));
 } }) }));
 const photos = vi.hoisted(() => ({ findPhotoPaths: vi.fn(), deletePhotoFiles: vi.fn() }));
 vi.mock('./photos', () => photos);
 import { emptyOption, quickAdd, saveOption, createList, deleteItem, deleteList, deleteOption } from './shopping';
+import { saveStoreOption } from '../components/ShoppingForms';
 import type { Option } from './types';
 beforeEach(() => { db.calls.length = 0; db.responses.length = 0; vi.resetAllMocks(); });
 it('name-only quick add creates no option', async () => { await quickAdd('l', 'u', ' Coat '); expect(db.calls).toEqual([{ table: 'items', verb: 'insert', payload: { list_id: 'l', owner_id: 'u', name: 'Coat' } }]); });
@@ -37,6 +38,33 @@ it('rejects invalid links before writing an option and preserves an untouched le
   expect(db.calls[0]).toMatchObject({ verb: 'update', payload: { url: input.url, price: 12 } });
 });
 it('creates an activity and the current user budget', async () => { await createList('u', { name: 'Sale', fx_cny_per_usd: 7.2, default_tax_rate: 8 }, 600); expect(db.calls[0].payload?.created_by).toBe('u'); expect(db.calls[1].payload).toMatchObject({ user_id: 'u', amount_usd: 600, list_id: 'created' }); });
+
+it.each([
+  [6, 'CNY'], [0, 'CNY'], [null, null],
+] as const)('writes shipping amount %s with shipping currency %s', async (shipping_amount, currency) => {
+  await saveStoreOption('item', { ...emptyOption(), currency: 'CNY', shipping_amount, shipping_currency: 'USD' });
+  expect(db.calls).toHaveLength(1);
+  expect(db.calls[0]).toMatchObject({
+    table: 'options', verb: 'insert', payload: { item_id: 'item', currency: 'CNY', shipping_amount, shipping_currency: currency },
+  });
+});
+
+it.each([
+  [null, 'Budget write denied. Activity creation was undone; please retry.'],
+  [{ message: 'Delete denied' }, 'Budget write denied. The activity was created, but its budget was not saved. Open activity settings to retry.'],
+] as const)('rolls back after a failed budget write (cleanup error: %s)', async (cleanupError, message) => {
+  db.responses.push(
+    { data: { id: 'new-list' }, error: null },
+    { data: null, error: { message: 'Budget write denied.' } },
+    { data: null, error: cleanupError },
+  );
+  await expect(createList('u', { name: 'Sale', fx_cny_per_usd: 7.2, default_tax_rate: 8 }, 600))
+    .rejects.toThrow(message);
+  expect(db.calls.map(({ table, verb }) => [table, verb])).toEqual([
+    ['lists', 'insert'], ['budgets', 'upsert'], ['lists', 'delete'],
+  ]);
+  expect(db.eq).toHaveBeenCalledExactlyOnceWith('lists', 'id', 'new-list');
+});
 
 it.each([
   ['items', deleteItem, { itemId: 'scope' }],

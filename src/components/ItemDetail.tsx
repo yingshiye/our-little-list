@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { motion } from 'motion/react';
 import { Link, useLocation } from 'react-router-dom';
 import type { Item, List, Option, Photo } from '../lib/types';
-import { formatUSD, hasPrice, lowestOptions, optionCost } from '../lib/money';
+import { storeShipping, formatUSD, hasPrice, lowestOptions, optionCost } from '../lib/money';
 import { deletePhoto, replacePhoto, uploadPhoto } from '../lib/photos';
 import { deleteItem, deleteOption, saveErrorMessage, saveItem } from '../lib/shopping';
 import { formatStoreShipping, relativeTime, safeUrl, storeTitle } from '../lib/stores';
@@ -145,8 +145,9 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
     {options.map((option, index) => {
       const checked = new Date(option.price_checked_at);
       const tax = option.currency === 'USD' && option.tax_rate != null ? `${option.tax_rate}% tax` : '';
-      const shipping = option.shipping_amount == null ? '' : option.shipping_amount === 0 ? 'Free shipping'
-        : `${formatStoreShipping(option.shipping_amount, option.shipping_currency)} shipping / order`;
+      const amount = storeShipping(option);
+      const shipping = amount == null ? '' : amount === 0 ? 'Free shipping'
+        : `${formatStoreShipping(amount, option.currency)} shipping / order`;
       const productUrl = safeUrl(option.url);
       const mapUrl = option.channel === 'in_person' ? safeUrl(option.map_url) : undefined;
       const justAdded = option.id === addedStoreId;
@@ -169,8 +170,10 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         </p>}
         {(tax || shipping) && <p>{[tax, shipping].filter(Boolean).join(' · ')}</p>}
         {mapUrl && <p><a href={mapUrl} target="_blank" rel="noopener noreferrer">Open map ↗</a></p>}
-        <p className="hint option-meta">{!summarized && productUrl && <><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a> · </>}Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
-        {Date.now() - checked.getTime() > 2 * 86400000 && <p className="tag">Price may have changed</p>}
+        <div className="option-checked">
+          <p className="hint option-meta">{!summarized && productUrl && <><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a> · </>}Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
+          {Date.now() - checked.getTime() > 2 * 86400000 && <p className="tag">Price may have changed</p>}
+        </div>
         {owner && <div className="actions">
           {item.chosen_option_id === option.id ? <strong>Chosen ✓</strong> : <button disabled={w.busy} onClick={() => { void w.run(async () => { await saveItem(item.id, { chosen_option_id: option.id }); await refresh(); }); }}>Choose this</button>}
           <button type="button" ref={editingStore?.id === option.id ? editStoreTrigger : undefined}
@@ -182,7 +185,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
     })}
     {owner && <>
       <button type="button" className="primary" disabled={editing === 'new'} onClick={openAddStore}>Add a store</button>
-      {editing === 'new' && <OptionForm ref={addStoreForm} itemId={item.id} history={storeHistory} onCancel={() => setEditing(null)} onSaved={addedStore} />}
+      {editing === 'new' && <OptionForm ref={addStoreForm} itemId={item.id} history={storeHistory} fx={list.fx_cny_per_usd} onCancel={() => setEditing(null)} onSaved={addedStore} />}
     </>}
     {owner ? <FocusableDisclosure ref={details} className="edit-details" summary={() => <>
       <strong>Edit details</strong><span>{priorities[item.priority]} · Qty {item.quantity} · {statuses[item.status]}</span>
@@ -222,7 +225,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         </Disclosure>
       </ItemTalk>
     </> : <>
-      {owner ? <ItemQuickEdit item={item} chosen={chosen} first={first} history={storeHistory} refresh={refresh} afterHeading={detailPhoto} />
+      {owner ? <ItemQuickEdit item={item} chosen={chosen} first={first} history={storeHistory} fx={list.fx_cny_per_usd} refresh={refresh} afterHeading={detailPhoto} />
         : <><h1>{item.name}</h1>{detailPhoto}</>}
       {detailContent}
       {people ? <ItemTalk key={item.id} itemId={item.id} people={people} mode={owner ? 'edit' : 'partner'} onDeleted={name => deletion.show(name)}>
@@ -230,7 +233,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
       </ItemTalk> : dangerZone}
     </>}
     {owner && editingStore && editedOption && <OptionForm itemId={item.id} previous={editedOption}
-      history={storeHistory} sheet={{ trigger: editStoreTrigger, focusPrice: editingStore.focusPrice }}
+      history={storeHistory} fx={list.fx_cny_per_usd} sheet={{ trigger: editStoreTrigger, focusPrice: editingStore.focusPrice }}
       onCancel={() => setEditing(null)} onSaved={async () => { await refresh(); setEditing(null); }} />}
   </section>;
 }
