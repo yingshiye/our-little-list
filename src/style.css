@@ -340,6 +340,9 @@ dt { color: var(--muted); font-size: .85rem; } dd { margin: 4px 0 0; overflow-wr
 .comment-author svg, .card-note svg { display: block; flex-shrink: 0; }
 .comment-meta time, .comment-counter { color: var(--muted); font-size: .85rem; }
 .comment-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); margin: 8px 0; }
+.comment-main { display: flex; align-items: flex-start; column-gap: 8px; }
+.comment-main > .comment-body { flex: 1 1 0; min-width: 0; }
+.comment-main > .icon-delete { display: grid; place-items: center; flex: none; width: 36px; min-width: 0; min-height: 36px; margin-block: 0; padding: 0; border-color: transparent; background: transparent; box-shadow: none; color: var(--muted); }
 .comment-counter { align-self: center; margin-inline-start: auto; }
 .note-composer {
   position: sticky;
@@ -548,8 +551,6 @@ body:has(.item-detail > .note-composer:not([hidden])) { padding-bottom: 0; }
 .chat-item-details > div { margin-top: 8px; }
 .item-overview { display: grid; justify-items: start; gap: 4px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); box-shadow: var(--shadow-paper-1); }
 .item-overview p { margin: 0; }
-.item-overview a { gap: 6px; }
-.item-overview a svg { flex-shrink: 0; }
 .overview-price { font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .overview-notes { -webkit-line-clamp: 2; white-space: pre-wrap; }
 .item-edit-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
@@ -682,3 +683,6 @@ body:has(.quick-edit-sheet[open]) { overflow: hidden; }
 .skeleton-wish .skeleton-line:last-child { width: 62%; }
 .skeleton-table .skeleton-wish { display: grid; grid-template-columns: 48px 2fr 1fr; gap: 12px; align-items: center; }
 .skeleton-table .skeleton-thumb { height: 44px; }
+.notebook .item-overview.in-chat { padding: 0; border: 0; background: none; box-shadow: none; }
+/* The open form already shows the notes. */
+div:has(> .edit-details[open]) + .overview-notes { display: none; }

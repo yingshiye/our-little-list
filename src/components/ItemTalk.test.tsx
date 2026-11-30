@@ -135,7 +135,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('shows both authors and literal plain text, with confirmation and deletion only on my note', async () => {
+it('shows both authors and literal plain text, with one-tap deletion only on my note', async () => {
   mocks.loadSocial.mockResolvedValue({ comments: [other, mine], reactions: [] });
   mocks.deleteComment.mockResolvedValue(undefined);
   render();
@@ -149,11 +149,8 @@ it('shows both authors and literal plain text, with confirmation and deletion on
   expect(theirMarkup).toContain('Sam');
   expect(theirMarkup).not.toContain('Delete note');
 
-  const [control] = collect<Parameters<typeof ConfirmDelete>[0]>(tree, ConfirmDelete);
-  const renderConfirm = () => renderWithHooks(confirm, () => ConfirmDelete(control));
-  button('Delete note', renderConfirm()).onClick();
-  expect(mocks.deleteComment).not.toHaveBeenCalled();
-  button('Confirm delete', renderConfirm()).onClick();
+  // One tap on the trash icon deletes the note, with no confirmation step.
+  button('Delete note', tree).onClick();
   await flush();
   expect(mocks.deleteComment).toHaveBeenCalledExactlyOnceWith(mine.id);
   expect(markup()).not.toContain('Blue');

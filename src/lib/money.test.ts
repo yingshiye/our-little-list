@@ -51,22 +51,19 @@ it('ignores store shipping for in-person purchases without losing the saved amou
 });
 
 describe('budget summary edge cases', () => {
-  it('counts actual spending on arrived items', () => {
-    const arrived = item({ status: 'arrived', actual_amount: 360, actual_currency: 'CNY' });
-    expect(budgetSummary([arrived], [option()], budget(), rates))
-      .toMatchObject({ spent: 50, expected: 0, ifDeal: 0, remaining: 550 });
+  it.each(['ordered', 'arrived'] as const)('counts %s items as spent at the store price', status => {
+    expect(budgetSummary([item({ status })], [option()], budget(), rates))
+      .toMatchObject({ spent: 118, expected: 0, ifDeal: 0, remaining: 482 });
   });
 
-  it('puts actual spending for an if-deal item outside the main budget', () => {
-    const deal = item({ status: 'ordered', priority: 'if_deal', actual_amount: 42, actual_currency: 'USD' });
-    expect(budgetSummary([deal], [option()], budget(), rates))
-      .toMatchObject({ spent: 0, expected: 0, ifDeal: 42, remaining: 600 });
+  it('keeps an ordered if-deal item outside the main budget', () => {
+    expect(budgetSummary([item({ status: 'ordered', priority: 'if_deal' })], [option()], budget(), rates))
+      .toMatchObject({ spent: 0, expected: 0, ifDeal: 118, remaining: 600 });
   });
 
-  it('counts zero actual spending without falling back to the estimate', () => {
-    const free = item({ status: 'arrived', actual_amount: 0, actual_currency: 'USD' });
-    expect(budgetSummary([free], [option()], budget(), rates))
-      .toMatchObject({ spent: 0, expected: 0, remaining: 600 });
+  it('ignores a previously saved actual amount', () => {
+    const old = item({ status: 'arrived', actual_amount: 5, actual_currency: 'USD' });
+    expect(budgetSummary([old], [option()], budget(), rates).spent).toBeCloseTo(118);
   });
 
   it('computes totals with a zero budget and no forwarding when the budget is absent', () => {
@@ -89,8 +86,7 @@ describe('F examples', () => {
   it('例 4: shipping follows the price currency, not the stored shipping_currency', () => expect(optionCost(option({ shipping_amount: 36, shipping_currency: 'CNY' }), 1, rates)).toBeCloseTo(144));
   it('例 5: quantity does not multiply shipping', () => expect(optionCost(option(), 2, rates)).toBeCloseTo(226));
   it.each(['cancelled', 'returned'] as const)('例 6: %s contributes zero', status => { const s = budgetSummary([item({ status })], [option()], budget(), rates); expect(s.spent + s.expected).toBe(0); });
-  it('例 7: ordered uses actual CNY amount', () => { const s = budgetSummary([item({ status: 'ordered', actual_amount: 360, actual_currency: 'CNY' })], [option()], budget(), rates); expect(s.spent).toBe(50); expect(s.expected).toBe(0); });
-  it('例 8: ordered without actual uses estimate', () => expect(budgetSummary([item({ status: 'ordered' })], [option()], budget(), rates).expected).toBeCloseTo(118));
+  it('例 7/8: ordered counts the store price as spent', () => { const s = budgetSummary([item({ status: 'ordered' })], [option()], budget(), rates); expect(s.spent).toBeCloseTo(118); expect(s.expected).toBe(0); });
   it('例 9: unchosen is counted and contributes no estimate', () => { const s = budgetSummary([item({ chosen_option_id: null })], [option()], budget(), rates); expect(s.unchosen).toBe(1); expect(s.expected).toBe(0); });
   it('例 10: if_deal stays outside main remaining', () => { expect(summary().remaining).toBe(200); expect(summary().ifDeal).toBe(95); });
   it('例 11: Lowest selects 85.5 rather than 90', () => expect(lowestOptions([option({ id: 'a', price: 90, tax_rate: 0, shipping_amount: 0 }), option({ id: 'b', price: 85.5, tax_rate: 0, shipping_amount: 0 })], 1, rates)).toEqual(['b']));
@@ -103,6 +99,6 @@ describe('F examples', () => {
   it('例 15: paid forwarding survives returned CNY item', () => { const s = summary({ forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true }, true, true); expect(s.spent).toBe(60); expect(s.expected).toBe(100); expect(s.remaining).toBe(440); });
   it('例 16: a chosen option with no price is not counted and is flagged', () => { const s = budgetSummary([item()], [option({ price: 0, shipping_amount: 10 })], budget(), rates); expect(s.unpriced).toBe(1); expect(s.expected).toBe(0); expect(s.remaining).toBe(600); });
   it('例 16b: an option with no price is never Lowest', () => expect(lowestOptions([option({ id: 'a', price: 0, shipping_amount: 0 }), option({ id: 'b', price: 80, tax_rate: 0, shipping_amount: 0 })], 1, rates)).toEqual(['b']));
-  it('例 16c: ordered with an actual amount is not flagged as missing a price', () => { const s = budgetSummary([item({ status: 'ordered', actual_amount: 50, actual_currency: 'USD' })], [option({ price: 0 })], budget(), rates); expect(s.unpriced).toBe(0); expect(s.spent).toBe(50); });
+  it('例 16c: an ordered item without a store price is flagged', () => { const s = budgetSummary([item({ status: 'ordered' })], [option({ price: 0 })], budget(), rates); expect(s.unpriced).toBe(1); expect(s.spent).toBe(0); });
   it('compares quantity and shipping, includes ties, keeps internal precision', () => { expect(lowestOptions([option({ id: 'a', price: 50, tax_rate: 0, shipping_amount: 0 }), option({ id: 'b', price: 40, tax_rate: 0, shipping_amount: 20 })], 2, rates)).toEqual(['a', 'b']); expect(optionCost(option({ price: 1, currency: 'CNY', shipping_amount: 0 }), 3, rates)).toBeCloseTo(3 / 7.2, 12); });
 });

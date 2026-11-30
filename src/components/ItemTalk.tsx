@@ -4,9 +4,9 @@ import { enter, fadeOut, layout, liftIn, settled } from '../motion';
 import { RollingCount, WritingControl } from './MotionFeedback';
 import { addComment, commentLength, commentLimit, deleteComment, loadSocial, reactionSummary, setReaction, sortComments, type SocialData } from '../lib/social';
 import type { Profile, Reaction } from '../lib/types';
-import { FocusError, useFeedback } from './Feedback';
+import { FocusError, Icon, useFeedback } from './Feedback';
 import { Avatar, defaultColors } from './Avatar';
-import { ConfirmDelete, useWrite } from './ShoppingForms';
+import { useWrite } from './ShoppingForms';
 import { useSlowLoad } from './Loading';
 
 type Person = Pick<Profile, 'user_id' | 'display_name' | 'animal' | 'color'>;
@@ -224,14 +224,16 @@ export function ItemTalk({ itemId, people, mode = 'partner', onDeleted, children
                     </span>
                     <time dateTime={note.created_at}>{timestamp.format(new Date(note.created_at))}</time>
                   </div>
-                  <p className="comment-body">{note.body}</p>
-                  {mine && <ConfirmDelete label="note" buttonLabel="Delete" busy={write.busy} onDelete={() => {
-                    run(async () => {
-                      await deleteComment(note.id);
-                      onDeleted?.(note.body);
-                      setData(current => current && { ...current, comments: current.comments.filter(row => row.id !== note.id) });
-                    });
-                  }} />}
+                  <div className="comment-main">
+                    <p className="comment-body">{note.body}</p>
+                    {mine && <button type="button" className="icon-delete" aria-label="Delete note" disabled={write.busy} onClick={() => {
+                      run(async () => {
+                        await deleteComment(note.id);
+                        onDeleted?.(note.body);
+                        setData(current => current && { ...current, comments: current.comments.filter(row => row.id !== note.id) });
+                      });
+                    }}><Icon kind="trash" /></button>}
+                  </div>
                 </NoteRow>;
               })}
             </AnimatePresence>

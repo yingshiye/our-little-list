@@ -83,8 +83,8 @@ const renderDetail = (owner: boolean, opts = [option], wish = item) => renderToS
 it('renders partner details with no editing controls or forms', () => {
   const html = renderDetail(false);
   for (const tag of ['<input', '<textarea', '<select', '<button', '<form']) expect(html).not.toContain(tag);
-  for (const text of ['Warm lining', 'CNY 360.00', 'Blue', 'Taobao', '123 Main St', '9–5', 'Chosen', 'Price may have changed', 'Open product link']) expect(html).toContain(text);
-  for (const text of ['Coupon code', 'SALE', 'Deadline', '2026-11-27', 'Lowest']) expect(html).not.toContain(text);
+  for (const text of ['Warm lining', 'Blue', 'Taobao', '123 Main St', '9–5', 'Chosen', 'Price may have changed', 'Open product link']) expect(html).toContain(text);
+  for (const text of ['Coupon code', 'SALE', 'Deadline', '2026-11-27', 'Lowest', 'Actual spent', 'CNY 360.00']) expect(html).not.toContain(text);
 });
 it('renders owner quick edits, full editing controls, and inline deletion entry points', () => { const html = renderDetail(true); for (const text of ['Edit item name', 'Chosen store', 'Save item', 'Chosen ✓', 'Edit', 'Add a store', 'Delete item', 'Remove']) expect(html).toContain(text); });
 
@@ -407,7 +407,7 @@ it('opens the inline add-store form for a price link when there are no stores ye
 
 it('keeps owner editors above the collapsed note chip from /', () => {
   const html = renderFrom(true, '/');
-  const eachInOrder = ['<h1>Coat</h1>', 'Add photo', 'Chosen store', 'Wish overview', 'Where to buy', 'Add a store', 'Edit details', 'note-chip'].map(label => html.indexOf(label));
+  const eachInOrder = ['<h1>Coat</h1>', 'Add photo', 'Chosen store', 'Edit details', 'Where to buy', 'Add a store', 'note-chip'].map(label => html.indexOf(label));
   expect(eachInOrder[0]).toBeGreaterThan(-1);
   expect(eachInOrder.slice(1).every((index, i) => index > eachInOrder[i])).toBe(true);
   expect(html).toContain('Talk about it');
@@ -445,16 +445,16 @@ it('only creator has activity deletion and forwarding is conditional', () => {
   const html = (userId: string, showForwarding: boolean) => renderToString(<ActivityForm userId={userId} list={list} activities={[list]} showForwarding={showForwarding} onSaved={async () => {}} />).replace(/<!--.*?-->/g, '');
   expect(html('a', false)).toContain('Delete activity'); expect(html('b', false)).not.toContain('Delete activity'); expect(html('a', false)).not.toContain('Shipping from China'); expect(html('a', true)).toContain('Shipping from China');
 });
-it('paid forwarding and actual spent are visible in summary', () => { const budget = { amount_usd: 600, forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true } as Budget; const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />); expect(html).toContain('$110.00'); expect(html).toContain('Paid'); expect(html).toContain('$490.00'); });
+it('paid forwarding and ordered items are visible in summary', () => { const budget = { amount_usd: 600, forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true } as Budget; const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />); expect(html).toContain('$260.00'); expect(html).toContain('Paid'); expect(html).toContain('$340.00'); });
 
 it('shows an accessible progress bar and the amount over budget', () => {
   const budget = { amount_usd: 40, forwarding_amount: null, forwarding_currency: null, forwarding_paid: false } as Budget;
   const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />).replace(/<!--.*?-->/g, '');
   expect(html).toContain('role="progressbar"');
-  expect(html).toContain('aria-label="Spent and planned $50.00 of $40.00"');
+  expect(html).toContain('aria-label="Spent and planned $200.00 of $40.00"');
   expect(html).toContain('aria-valuemax="40"');
   expect(html).toContain('aria-valuenow="40"');
-  expect(html).toContain('Over by $10.00');
+  expect(html).toContain('Over by $160.00');
 });
 
 it('does not show a progress bar when the budget is absent or zero', () => {

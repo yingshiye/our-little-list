@@ -44,11 +44,11 @@ export function budgetSummary(items: Item[], options: Option[], budget: Budget |
     if (['cancelled', 'returned'].includes(item.status)) continue;
     const option = options.find(o => o.id === item.chosen_option_id && o.item_id === item.id);
     if (!option) unchosen++;
-    const actual = ['ordered', 'arrived'].includes(item.status) && item.actual_amount !== null && item.actual_currency !== null;
-    if (option && !hasPrice(option) && !actual) unpriced++;
-    const amount = actual ? dollars(item.actual_amount!, item.actual_currency!, rates.fx_cny_per_usd) : option && hasPrice(option) ? optionCost(option, item.quantity, rates) : 0;
+    if (option && !hasPrice(option)) unpriced++;
+    const amount = option && hasPrice(option) ? optionCost(option, item.quantity, rates) : 0;
     if (item.priority === 'if_deal') ifDeal += amount;
-    else if (actual) spent += amount;
+    // Ordered items are money already spent, at the chosen store's price.
+    else if (['ordered', 'arrived'].includes(item.status)) spent += amount;
     else expected += amount;
   }
   const forwarding = budget?.forwarding_amount != null && budget.forwarding_currency ? dollars(budget.forwarding_amount, budget.forwarding_currency, rates.fx_cny_per_usd) : 0;

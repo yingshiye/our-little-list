@@ -134,14 +134,19 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
     ? <ItemPrice option={chosen} quantity={item.quantity} priceUsd={optionCost(chosen, item.quantity, list)} list={list} />
     : owner ? <Link to="#price" state={location.state}>Add a price</Link> : 'Price not entered';
   const detailContent = <>
-    <section className="item-overview" aria-label="Wish overview">
-      {!chat && !owner && <div className="overview-price">{price}</div>}
-      {(!owner || chat) && (chosen ? <a href="#where-to-buy"><Icon kind="store" />{storeTitle(chosen)}</a>
-        : <a href="#where-to-buy"><Icon kind="store" />No store picked <span aria-hidden="true">↓</span></a>)}
+    {owner ? <>
+      <FocusableDisclosure ref={details} className="edit-details" summary={() => <>
+        <strong>Edit details</strong><span className="tags"><span>{priorities[item.priority]}</span><StatusTag status={item.status} />{item.quantity > 1 && <span>Qty {item.quantity}</span>}</span>
+      </>}>
+        <ItemForm item={item} refresh={refresh} onSaved={button => details.current?.reveal(button)} />
+      </FocusableDisclosure>
+      {item.notes && <p className="overview-notes">{item.notes}</p>}
+    </> : <section className={chat ? 'item-overview in-chat' : 'item-overview'} aria-label="Wish overview">
+      {!chat && <div className="overview-price">{price}</div>}
       <div className="tags"><span>{priorities[item.priority]}</span><StatusTag status={item.status} /></div>
       {item.notes && <p className="overview-notes">{item.notes}</p>}
-    </section>
-    <h2 id="where-to-buy" tabIndex={-1}>Where to buy</h2>{!options.length && <p>No stores yet.</p>}
+    </section>}
+    <h2 id="where-to-buy" className="visually-hidden" tabIndex={-1}>Where to buy</h2>{!options.length && <p>No stores yet.</p>}
     {options.map((option, index) => {
       const checked = new Date(option.price_checked_at);
       const tax = option.currency === 'USD' && option.tax_rate != null ? `${option.tax_rate}% tax` : '';
@@ -170,8 +175,9 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         </p>}
         {(tax || shipping) && <p>{[tax, shipping].filter(Boolean).join(' · ')}</p>}
         {mapUrl && <p><a href={mapUrl} target="_blank" rel="noopener noreferrer">Open map ↗</a></p>}
+        {!summarized && productUrl && <p className="hint option-meta"><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a></p>}
         <div className="option-checked">
-          <p className="hint option-meta">{!summarized && productUrl && <><a href={productUrl} target="_blank" rel="noopener noreferrer">Open product link ↗</a> · </>}Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
+          <p className="hint option-meta">Price checked: <time dateTime={option.price_checked_at} title={checked.toLocaleString()}>{relativeTime(option.price_checked_at)}</time></p>
           {Date.now() - checked.getTime() > 2 * 86400000 && <p className="tag">Price may have changed</p>}
         </div>
         {owner && <div className="actions">
@@ -187,11 +193,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
       <button type="button" className="primary" disabled={editing === 'new'} onClick={openAddStore}>Add a store</button>
       {editing === 'new' && <OptionForm ref={addStoreForm} itemId={item.id} history={storeHistory} fx={list.fx_cny_per_usd} onCancel={() => setEditing(null)} onSaved={addedStore} />}
     </>}
-    {owner ? <FocusableDisclosure ref={details} className="edit-details" summary={() => <>
-      <strong>Edit details</strong><span>{priorities[item.priority]} · Qty {item.quantity} · {statuses[item.status]}</span>
-    </>}>
-      <ItemForm item={item} refresh={refresh} onSaved={button => details.current?.reveal(button)} />
-    </FocusableDisclosure> : <dl className="readonly">{([['Priority', priorities[item.priority]], ['Quantity', item.quantity], ['Status', statuses[item.status]], ...(['ordered', 'arrived'].includes(item.status) ? [['Actual spent', item.actual_amount != null ? `${item.actual_currency} ${item.actual_amount.toFixed(2)}` : 'Not entered']] : [])] as [string, ReactNode][]).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}{item.notes?.trim() && <div className="readonly-notes"><dt>Notes</dt><dd>{item.notes}</dd></div>}</dl>}
+    {!owner && <dl className="readonly">{item.quantity > 1 && !options.some(hasPrice) && <div><dt>Quantity</dt><dd>{item.quantity}</dd></div>}{item.notes?.trim() && <div className="readonly-notes"><dt>Notes</dt><dd>{item.notes}</dd></div>}</dl>}
     {w.error && <FocusError message={w.error} />}
   </>;
   const dangerZone = owner && <section className="delete-item"><h2>Danger zone</h2>

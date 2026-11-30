@@ -20,7 +20,7 @@
 2. **概览块**：价格（沿用卡片的价格展示）、当前选定的店铺（没选定写「No store picked」，并指向下方）、优先级和状态标签、截止日（有才显示）、备注前 2 行（有才显示）
 3. Photos
 4. **Where to buy**（店铺列表和 Add a store）
-5. **Edit details**：一个默认**折叠**的 `<details>`（沿用 08 的 Disclosure 组件和动效），里面是现在的整张编辑表单（名字、优先级、数量、优惠码、截止日、备注、状态、Save item）。折叠摘要行显示「Priority · Quantity · Status」。
+5. **Edit details**：一个默认**折叠**的 `<details>`（沿用 08 的 Disclosure 组件和动效），里面是现在的整张编辑表单（名字、优先级、数量、优惠码、截止日、备注、状态、Save item）。折叠摘要行显示「Priority · Quantity · Status」。优先级和状态点一下就保存（失败时恢复原选项）；其他字段仍由 Save item 保存。
 6. Talk about it（表情和留言）
 7. Danger zone
 - 对方的商品（只读）：顺序同上，没有 Edit details 和 Danger zone，现有只读展示保留。

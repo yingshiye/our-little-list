@@ -199,8 +199,19 @@ export function ItemForm({ item, refresh, onSaved }: { item: Item; refresh: () =
   function stepQuantity(delta: number) {
     setQuantity(value => String(value === '' ? 1 : Math.max(1, Math.trunc(Number(value)) + delta)));
   }
+  // Priority and status save on tap; the other fields wait for "Save item".
+  function pick<Value extends string>(key: 'priority' | 'status', value: Value, previous: Value, set: (value: Value) => void) {
+    // A tap during a write would be dropped, so leave the selection where it is.
+    if (w.busy) return;
+    set(value);
+    notice.clear();
+    void w.run(async () => {
+      try { await saveItem(item.id, { [key]: value }); } catch (error) { set(previous); throw error; }
+      await refresh(); notice.show();
+    });
+  }
   return <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const f = new FormData(form); notice.clear(); void w.run(async () => {
-    await saveItem(item.id, { name: str(f, 'name'), priority, quantity: num(f, 'quantity'), notes: str(f, 'notes') || null, status, actual_amount: ['ordered', 'arrived'].includes(status) ? nullableNum(f, 'actual') : item.actual_amount, actual_currency: ['ordered', 'arrived'].includes(status) ? str(f, 'actualCurrency') as Currency : item.actual_currency }); await refresh(); notice.show();
+    await saveItem(item.id, { name: str(f, 'name'), quantity: num(f, 'quantity'), notes: str(f, 'notes') || null }); await refresh(); notice.show();
     const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
     if (button && onSaved) onSaved(button);
     else button?.focus({ preventScroll: true });
@@ -213,10 +224,9 @@ export function ItemForm({ item, refresh, onSaved }: { item: Item; refresh: () =
         <button type="button" aria-label="Increase quantity" onClick={() => stepQuantity(1)}>+</button>
       </div>
     </div>
-    <RadioPills label="Priority" name="priority" labels={priorities} selected={priority} onChange={setPriority} />
+    <RadioPills label="Priority" name="priority" labels={priorities} selected={priority} onChange={value => pick('priority', value, priority, setPriority)} />
+    <RadioPills label="Status" name="status" labels={statuses} selected={status} onChange={value => pick('status', value, status, setStatus)} />
     <Field label="Notes"><textarea name="notes" rows={1} className="auto-grow" defaultValue={item.notes ?? ''} onInput={e => fitTextarea(e.currentTarget)} /></Field>
-    <RadioPills label="Status" name="status" labels={statuses} selected={status} onChange={setStatus} />
-    {['ordered', 'arrived'].includes(status) && <fieldset><legend>Actual total spent (including shipping)</legend><Field label="Actual amount"><Amount name="actual" value={item.actual_amount} /></Field><Field label="Actual currency"><CurrencySelect name="actualCurrency" value={item.actual_currency} /></Field></fieldset>}
     <WritingControl busy={w.busy}><button type="submit" aria-disabled={w.busy}>Save item</button></WritingControl>{notice.feedback}{w.error && <FocusError message={w.error} />}
   </form>;
 }

@@ -322,6 +322,38 @@ it('lets quantity be stepped or typed and leaves saved coupon and deadline out o
   onSubmit({ preventDefault: vi.fn(), currentTarget: { querySelector: vi.fn() } } as unknown as FormEvent);
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith(item.id, {
-    name: 'Coat', priority: 'must', quantity: 5, status: 'want', notes: null, actual_amount: null, actual_currency: null,
+    name: 'Coat', quantity: 5, notes: null,
   });
+});
+
+it('saves priority and status on tap and restores the selection when saving fails', async () => {
+  const item: Item = {
+    id: 'coat', list_id: 'activity', owner_id: 'owner', name: 'Coat', priority: 'must', quantity: 1,
+    coupon_code: null, deadline: null, status: 'want', notes: null, actual_amount: null,
+    actual_currency: null, chosen_option_id: null, main_photo_id: null, created_at: '', updated_at: '',
+  };
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const render = () => {
+    mock.stateIndex = mock.refIndex = 0;
+    return ItemForm({ item, refresh });
+  };
+  type Pills = { name: string; selected: string; onChange: (value: string) => void };
+  function pills(name: string) {
+    const match = Children.toArray((find<{ children: ReactNode }>(render(), 'form'))!.children)
+      .find(child => isValidElement<Pills>(child) && child.props.name === name);
+    if (!isValidElement<Pills>(match)) throw new Error(`Expected the ${name} pills`);
+    return match.props;
+  }
+
+  pills('status').onChange('ordered');
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith('coat', { status: 'ordered' });
+  expect(pills('status').selected).toBe('ordered');
+
+  mock.saveItem.mockRejectedValueOnce(new Error('Offline'));
+  pills('priority').onChange('want');
+  await vi.waitFor(() => expect(renderToStaticMarkup(render())).toContain('role="alert"'));
+  expect(mock.saveItem).toHaveBeenLastCalledWith('coat', { priority: 'want' });
+  expect(pills('priority').selected).toBe('must');
+  expect(refresh).toHaveBeenCalledOnce();
 });
