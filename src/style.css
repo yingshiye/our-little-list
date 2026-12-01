@@ -797,7 +797,17 @@ body:has(.trip-dialog[open]) { overflow: hidden; }
 .trip-dialog > h2 { margin: 0 0 12px; }
 .trip-fields { display: grid; gap: 10px; padding: 0; margin: 0; border: 0; }
 .trip-dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.trip-dialog input:is([type='date'], [type='time']) { display: block; padding-inline: 8px; }
+/* iOS Safari gives date and time inputs their own width unless the native appearance is off. */
+.trip-dialog .field { grid-template-columns: minmax(0, 1fr); }
+.trip-dialog input:is([type='date'], [type='time']) {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 8px;
+}
 .trip-dialog input::-webkit-date-and-time-value { text-align: start; }
 .trip-day-picker { padding: 6px; margin: 0; }
 .trip-day-picker p { margin: 4px 0 0; }
