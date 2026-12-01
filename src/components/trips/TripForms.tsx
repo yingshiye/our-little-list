@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useOfflineTrips } from '../../context/OfflineTripsContext';
 import { createTrip, createTripEntry, deleteTripEntry, editTrip, editTripEntry } from '../../lib/trips-api';
 import { formatTripDayShort, optionalAmount, savedTripLink, tripLength, validateTrip, type EntryInput, type TripInput } from '../../lib/trips';
 import type { Trip, TripEntry } from '../../lib/types';
@@ -6,6 +7,16 @@ import { Disclosure } from '../Disclosure';
 import { FocusError } from '../Feedback';
 import { WritingControl } from '../MotionFeedback';
 import { ConfirmDelete, linkInputProps, useWrite } from '../ShoppingForms';
+
+export function useTripWrite() {
+  const { offline, canWrite, reportFailure } = useOfflineTrips();
+  const action = useWrite(error => {
+    const failure = reportFailure(error);
+    if (failure === 'offline') return 'No connection. Change not saved.';
+    if (failure === 'handled') return '';
+  });
+  return { action, offline, canWrite };
+}
 
 export function TripDialog({ title, busy, onClose, children }: {
   title: string; busy: boolean; onClose: () => void; children: ReactNode;
@@ -26,13 +37,13 @@ export function TripDialog({ title, busy, onClose, children }: {
   </dialog>;
 }
 
-function TripFormActions({ busy, onClose, error }: {
-  busy: boolean; onClose: () => void; error: string;
+function TripFormActions({ busy, offline, onClose, error }: {
+  busy: boolean; offline: boolean; onClose: () => void; error: string;
 }) {
   return <>
     {error && <FocusError message={error} />}
     <div className="actions">
-      <WritingControl busy={busy}><button className="primary" disabled={busy}>Save</button></WritingControl>
+      <WritingControl busy={busy}><button className="primary" disabled={busy || offline}>Save</button></WritingControl>
       <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
     </div>
   </>;
@@ -45,10 +56,11 @@ export function TripForm({ trip, userId, onSaved, onClose }: {
   const [start, setStart] = useState(trip?.start_date ?? '');
   const [end, setEnd] = useState(trip?.end_date ?? '');
   const [budget, setBudget] = useState(trip?.budget_usd?.toString() ?? '');
-  const action = useWrite();
+  const { offline, canWrite, action } = useTripWrite();
   function submit(event: FormEvent) {
     event.preventDefault();
     void action.run(async () => {
+      if (!canWrite()) throw new Error('No connection.');
       const input: TripInput = {
         name: trip?.name === where ? where : where.trim(),
         start_date: start,
@@ -70,7 +82,7 @@ export function TripForm({ trip, userId, onSaved, onClose }: {
         </div>
         <label className="field">Budget (USD)<input type="number" min="0" step="any" inputMode="decimal" value={budget} onChange={event => setBudget(event.target.value)} /></label>
       </fieldset>
-      <TripFormActions {...action} onClose={onClose} />
+      <TripFormActions {...action} offline={offline} onClose={onClose} />
     </form>
   </TripDialog>;
 }
@@ -117,10 +129,11 @@ export function TripEntryForm({ trip, userId, entry, day = null, stay = false, o
   const [cost, setCost] = useState(entry?.cost_usd?.toString() ?? '');
   const [notes, setNotes] = useState(entry?.notes ?? '');
   const [link, setLink] = useState(entry?.link ?? '');
-  const action = useWrite();
+  const { offline, canWrite, action } = useTripWrite();
   function submit(event: FormEvent) {
     event.preventDefault();
     void action.run(async () => {
+      if (!canWrite()) throw new Error('No connection.');
       if (!title.trim()) throw new Error('Enter a name.');
       if (dayNumber !== null && checkout !== null && checkout < dayNumber) {
         throw new Error('Check-out must be on or after check-in.');
@@ -155,9 +168,10 @@ export function TripEntryForm({ trip, userId, entry, day = null, stay = false, o
           <label className="field">Link<input {...linkInputProps} inputMode="url" value={link} onChange={event => setLink(event.target.value)} /></label>
         </Disclosure>
       </fieldset>
-      <TripFormActions {...action} onClose={onClose} />
+      <TripFormActions {...action} offline={offline} onClose={onClose} />
       {entry && onDeleted && <div className="trip-entry-delete">
-        <ConfirmDelete label={isStay ? 'stay' : 'entry'} busy={action.busy} onDelete={() => void action.run(async () => {
+        <ConfirmDelete label={isStay ? 'stay' : 'entry'} busy={action.busy} disabled={offline} onDelete={() => void action.run(async () => {
+          if (!canWrite()) throw new Error('No connection.');
           await deleteTripEntry(entry.trip_id, entry.id);
           onDeleted(entry);
         })} />

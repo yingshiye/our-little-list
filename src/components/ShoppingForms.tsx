@@ -9,14 +9,14 @@ import { uploadPhoto } from '../lib/photos';
 import { createList, deleteList, emptyOption, errorMessage, quickAdd, rollBackQuickAdd, saveBudget, saveErrorMessage, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
 import { Segments } from './Segments';
 import { detectStore, extractShare, formatStoreShipping, latestStoreOption, prefillStore, storeNames } from '../lib/stores';
-export function useWrite() {
+export function useWrite(formatError?: (error: unknown) => string | undefined) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const writing = useRef(false);
   async function run(action: () => Promise<void>) {
     if (writing.current) return;
     writing.current = true;
     setBusy(true); setError('');
-    try { await action(); } catch (e) { setError(saveErrorMessage(e)); } finally { writing.current = false; setBusy(false); }
+    try { await action(); } catch (e) { setError(formatError?.(e) ?? saveErrorMessage(e)); } finally { writing.current = false; setBusy(false); }
   }
   return { busy, error, run, clearError: () => setError('') };
 }
@@ -53,16 +53,16 @@ function revealConfirmation(node: HTMLDivElement | null) {
   });
   return () => view.cancelAnimationFrame(frame);
 }
-export function ConfirmDelete({ label, buttonLabel, busy, onDelete }: { label: string; buttonLabel?: string; busy: boolean; onDelete: () => void }) {
+export function ConfirmDelete({ label, buttonLabel, busy, disabled, onDelete }: { label: string; buttonLabel?: string; busy: boolean; disabled?: boolean; onDelete: () => void }) {
   const [confirm, setConfirm] = useState(false);
   const compact = label === 'photo';
   return confirm ? <div ref={revealConfirmation} className="confirmation" role="group" aria-label={`Confirm ${label}`}>
     <p>Delete {label}?{!compact && ' This cannot be undone.'}</p>
     <div className="confirmation-actions">
-      <button type="button" className="danger" aria-label="Confirm delete" disabled={busy} onClick={onDelete}>{compact ? 'Delete' : 'Confirm delete'}</button>
+      <button type="button" className="danger" aria-label="Confirm delete" disabled={busy || disabled} onClick={onDelete}>{compact ? 'Delete' : 'Confirm delete'}</button>
       <button type="button" disabled={busy} onClick={() => setConfirm(false)}>Keep it</button>
     </div>
-  </div> : <button type="button" className="danger" aria-label={buttonLabel === "Remove" ? `Remove ${label}` : `Delete ${label}`} disabled={busy} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
+  </div> : <button type="button" className="danger" aria-label={buttonLabel === "Remove" ? `Remove ${label}` : `Delete ${label}`} disabled={busy || disabled} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
 }
 export function ActivityForm({ list, activities, budget, userId, defaultFx, showForwarding = false, onSaved, onDeleted }: { list?: List; activities: readonly List[]; budget?: Budget; userId: string; defaultFx?: number; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
   const w = useWrite();

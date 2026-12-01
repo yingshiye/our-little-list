@@ -1,9 +1,21 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 
 // Verification must not load developer secrets; normal dev/build retain Vite's env support.
 export default defineConfig(({ mode }) => ({
-  plugins: [react()],
+  plugins: [react(), VitePWA({
+    manifest: false,
+    injectRegister: false,
+    workbox: {
+      globPatterns: ['**/*'],
+      globIgnores: ['**/.DS_Store'],
+      inlineWorkboxRuntime: true,
+      navigateFallback: '/index.html',
+      skipWaiting: true,
+      clientsClaim: true,
+    },
+  })],
   envDir: mode === 'test' || mode === 'verification' ? false : undefined,
   build: {
     rollupOptions: {

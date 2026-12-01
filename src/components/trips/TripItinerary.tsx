@@ -4,7 +4,7 @@ import { appleDirections, dayRoute, expandedDays, formatTripDay, formatTripTime,
 import type { Trip, TripEntry } from '../../lib/types';
 import { Disclosure } from '../Disclosure';
 
-type EditEntry = { onEdit: (entry: TripEntry) => void };
+type EditEntry = { onEdit?: (entry: TripEntry) => void };
 
 function MapsLink({ href, children }: { href?: string; children: string }) {
   return href ? <a className="trip-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a> : null;
@@ -19,7 +19,7 @@ function EntryDetails({ entry, onEdit }: EditEntry & { entry: TripEntry }) {
     <div className="actions">
       <MapsLink href={appleDirections([entry.address])}>Directions</MapsLink>
       {link && <a className="trip-link" href={link} target="_blank" rel="noopener noreferrer">Open link</a>}
-      <button type="button" onClick={() => onEdit(entry)}>Edit</button>
+      {onEdit && <button type="button" onClick={() => onEdit(entry)}>Edit</button>}
     </div>
   </div>;
 }
@@ -46,18 +46,18 @@ function StayCard({ stay, length, onEdit }: EditEntry & { stay: TripEntry; lengt
 }
 
 export function TripStays({ trip, entries, today, onAdd, onEdit }: EditEntry & {
-  trip: Trip; entries: TripEntry[]; today: string; onAdd: () => void;
+  trip: Trip; entries: TripEntry[]; today: string; onAdd?: () => void;
 }) {
   const { primary, others } = selectStays(trip, entries, today);
   const length = tripLength(trip);
-  if (!primary) return <button type="button" onClick={onAdd}>+ Add stay</button>;
+  if (!primary) return onAdd ? <button type="button" onClick={onAdd}>+ Add stay</button> : null;
   return <section className="trip-stays" aria-label="Stays">
     <StayCard stay={primary} length={length} onEdit={onEdit} />
     <div className="trip-stay-controls">
       {others.length > 0 && <Disclosure instant summary={() => 'Other stays'}>
         <div className="trip-other-stays">{others.map(stay => <StayCard key={stay.id} stay={stay} length={length} onEdit={onEdit} />)}</div>
       </Disclosure>}
-      <button className="trip-add-stay" type="button" onClick={onAdd}>+ Add stay</button>
+      {onAdd && <button className="trip-add-stay" type="button" onClick={onAdd}>+ Add stay</button>}
     </div>
   </section>;
 }
@@ -103,7 +103,7 @@ function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCo
 }
 
 export function TripTimeline({ trip, entries, today, onAdd, onEdit }: EditEntry & {
-  trip: Trip; entries: TripEntry[]; today: string; onAdd: (day: number | null) => void;
+  trip: Trip; entries: TripEntry[]; today: string; onAdd?: (day: number | null) => void;
 }) {
   const timeline = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -127,7 +127,7 @@ export function TripTimeline({ trip, entries, today, onAdd, onEdit }: EditEntry 
         <div className="trip-day-panel" id={contentId} data-collapsed={open ? undefined : true} inert={!open} aria-hidden={!open}>
           <div className="trip-day-body" data-day-body>
             <div className="trip-day-tools actions">
-              <button type="button" onClick={() => onAdd(group.day)} aria-label={group.day ? `Add to Day ${group.day}` : 'Add an unscheduled entry'}>+ Add</button>
+              {onAdd && <button type="button" onClick={() => onAdd(group.day)} aria-label={group.day ? `Add to Day ${group.day}` : 'Add an unscheduled entry'}>+ Add</button>}
               <MapsLink href={dayRoute(group)}>Route</MapsLink>
             </div>
             {group.entries.map(entry => <Disclosure className="trip-entry" key={entry.id} instant summary={() => <>

@@ -1,42 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useOfflineTrips } from '../context/OfflineTripsContext';
 import { formatUSD } from '../lib/money';
-import { countTripEntries, deleteTrip, deleteTripEntry, loadTrip, loadTrips, type TripData } from '../lib/trips-api';
+import { countTripEntries, deleteTrip, loadTrip, type TripData } from '../lib/trips-api';
 import { formatTripDates, localDate, tripCountdown } from '../lib/trips';
 import type { Trip, TripEntry } from '../lib/types';
 import { Disclosure } from './Disclosure';
 import { FocusError, useFeedback } from './Feedback';
 import { RouteScroll } from './RouteScroll';
-import { useWrite } from './ShoppingForms';
-import { TripDialog, TripEntryForm, TripForm } from './trips/TripForms';
+import { TripDialog, TripEntryForm, TripForm, useTripWrite } from './trips/TripForms';
 import { TripStays, TripTimeline } from './trips/TripItinerary';
 
-function useTripRead<T>(load: () => Promise<T>, errorLabel: string) {
+function useTripRead<T>(load: (() => Promise<T>) | undefined, errorLabel: string) {
+  const { reportFailure } = useOfflineTrips();
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const revision = useRef(0);
   const reload = useCallback(async () => {
+    if (!load) return;
     const request = ++revision.current;
     setError('');
     try {
       const loaded = await load();
       if (request === revision.current) setData(loaded);
     } catch (failure) {
-      if (request === revision.current) {
+      if (request === revision.current && !reportFailure(failure)) {
         setError(failure instanceof Error ? `${errorLabel} ${failure.message}` : errorLabel);
       }
     }
-  }, [load, errorLabel]);
+  }, [load, errorLabel, reportFailure]);
 
   useEffect(() => {
     function whenVisible() {
       if (document.visibilityState === 'visible') void reload();
     }
     void reload();
-    document.addEventListener('visibilitychange', whenVisible);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', whenVisible);
     return () => {
       revision.current++;
-      document.removeEventListener('visibilitychange', whenVisible);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', whenVisible);
     };
   }, [reload]);
 
@@ -61,10 +63,10 @@ function useToday() {
       timer = setTimeout(nextDay, midnight.getTime() - now.getTime());
     }
     nextDay();
-    document.addEventListener('visibilitychange', nextDay);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', nextDay);
     return () => {
       clearTimeout(timer);
-      document.removeEventListener('visibilitychange', nextDay);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', nextDay);
     };
   }, []);
   return today;
@@ -79,7 +81,9 @@ function ReadStatus({ ready, error, retry, loading }: {
 }
 
 export function TripListPage({ userId }: { userId: string }) {
-  const { data, error, reload } = useTripRead(loadTrips, 'Could not load trips.');
+  const { feed, error, offline, reload, refreshOnOpen, apply, canWrite } = useOfflineTrips();
+  useEffect(refreshOnOpen, [refreshOnOpen]);
+  const data = feed?.trips;
   const today = useToday();
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
@@ -87,8 +91,8 @@ export function TripListPage({ userId }: { userId: string }) {
   return <main className="paper trips-page">
     <RouteScroll />
     <Link className="trip-back" to="/">← Home</Link>
-    <header className="trip-heading"><h1>Trips</h1><button className="primary" type="button" onClick={() => setCreating(true)}>+ New trip</button></header>
-    <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Loading trips…" />
+    <header className="trip-heading"><h1>Trips</h1>{!offline && <button className="primary" type="button" disabled={!data} onClick={() => { if (data && canWrite()) setCreating(true); }}>+ New trip</button>}</header>
+    {!offline && <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Loading trips…" />}
     {data?.length === 0 && <p>No trips yet.</p>}
     {!!data?.length && <ul className="trip-list">
       {data.map(trip => <li key={trip.id}><Link to={`/trips/${trip.id}`}>
@@ -98,13 +102,15 @@ export function TripListPage({ userId }: { userId: string }) {
       </Link></li>)}
     </ul>}
     {creating && <TripForm userId={userId} onClose={() => setCreating(false)} onSaved={trip => {
+      apply(trip.id, () => ({ trip, entries: [] }));
+      setCreating(false);
       navigate(`/trips/${trip.id}`);
     }} />}
   </main>;
 }
 
 function DeleteDialog({ title, message, action, disabled, onClose, onDelete }: {
-  title: string; message: React.ReactNode; action: ReturnType<typeof useWrite>; disabled?: boolean;
+  title: string; message: React.ReactNode; action: ReturnType<typeof useTripWrite>['action']; disabled?: boolean;
   onClose: () => void; onDelete: () => Promise<void>;
 }) {
   return <TripDialog title={title} busy={action.busy} onClose={onClose}>
@@ -121,19 +127,21 @@ function DeleteDialog({ title, message, action, disabled, onClose, onDelete }: {
 function DeleteTripDialog({ trip, onClose, onDeleted }: {
   trip: Trip; onClose: () => void; onDeleted: () => void;
 }) {
+  const { offline, canWrite, action } = useTripWrite();
   const count = useCallback(() => countTripEntries(trip.id), [trip.id]);
-  const { data, error, reload, apply } = useTripRead(count, 'Could not load the entry count.');
+  const { data, error, reload, apply } = useTripRead(offline ? undefined : count, 'Could not load the entry count.');
   const [countChanged, setCountChanged] = useState(false);
-  const action = useWrite();
   return <DeleteDialog title="Delete trip?"
     message={<>
-      <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Counting entries…" />
+      {!offline && <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Counting entries…" />}
       {countChanged && <p role="status">The entry count changed. Confirm the updated count to continue.</p>}
       {data !== undefined && <p>Delete {trip.name} and its {data} {data === 1 ? 'entry' : 'entries'}, including any stays? This cannot be undone.</p>}
     </>}
-    action={action} disabled={data === undefined || Boolean(error)} onClose={onClose}
+    action={action} disabled={offline || data === undefined || Boolean(error)} onClose={onClose}
     onDelete={async () => {
+      if (!canWrite()) throw new Error('No connection.');
       const currentCount = await count();
+      if (!canWrite()) throw new Error('No connection.');
       if (currentCount !== data) {
         apply(() => currentCount);
         setCountChanged(true);
@@ -150,65 +158,71 @@ type TripEditor =
 
 function TripPage({ id, userId }: { id: string; userId: string }) {
   const load = useCallback(() => loadTrip(id), [id]);
-  const { data, error, reload, apply } = useTripRead<TripData | null>(load, 'Could not load this trip.');
+  const { feed, offline, error, reload, refreshOnOpen, apply, saved, shellReady } = useOfflineTrips();
+  useEffect(refreshOnOpen, [refreshOnOpen]);
   const [editor, setEditor] = useState<TripEditor | null>(null);
   const today = useToday();
+  const knownTrip = feed?.trips.find(trip => trip.id === id);
+  const detail = feed?.details.find(row => row.trip.id === id);
+  const archived = !detail && knownTrip && knownTrip.end_date < today;
+  const history = useTripRead<TripData | null>(archived && !offline ? load : undefined, 'Could not load this trip.');
+  const data = detail ?? (archived || offline ? history.data : feed && !knownTrip ? null : undefined);
   const navigate = useNavigate();
   const notice = useFeedback();
   const close = () => setEditor(null);
 
   function saveEntry(saved: TripEntry) {
-    apply(previous => previous && {
-      ...previous,
-      entries: [...previous.entries.filter(entry => entry.id !== saved.id), saved],
-    });
+    if (data) apply(id, (current = data) => ({
+      ...current, entries: [...current.entries.filter(entry => entry.id !== saved.id), saved],
+    }));
     close();
     notice.show();
   }
 
   function removeEntry(deleted: TripEntry) {
-    apply(previous => previous && { ...previous, entries: previous.entries.filter(entry => entry.id !== deleted.id) });
+    if (data) apply(id, (current = data) => ({ ...current, entries: current.entries.filter(entry => entry.id !== deleted.id) }));
     close();
     notice.show(deleted.is_stay ? 'Stay deleted' : 'Entry deleted');
   }
 
   const trip = data?.trip;
-  const actions = trip && {
-    onEdit: (entry: TripEntry) => setEditor({ type: 'entry', trip, entry }),
-  };
+  const onEdit = trip && !offline ? (entry: TripEntry) => setEditor({ type: 'entry', trip, entry }) : undefined;
+  const savedForOffline = shellReady && saved?.data.some(row => row.trip.id === id);
   return <main className="paper trips-page">
     <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link><Link className="trip-back" to="/">Home</Link></div>
-    <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Loading trip…" />
-    {data === null && <p>Trip not found. It may have been deleted.</p>}
+    {!offline && <ReadStatus ready={data !== undefined} error={history.error || error} retry={history.error ? history.reload : reload} loading="Loading trip…" />}
+    {!offline && data === null && <p>Trip not found. It may have been deleted.</p>}
     {data !== undefined && <RouteScroll />}
-    {data && trip && actions && <>
+    {data && trip && <>
       <div className="trip-overview">
         <header className="trip-overview-heading">
           <h1>{trip.name}</h1>
-          <Disclosure className="trip-settings" instant summary={() => 'Trip settings'}>
+          {!offline && <Disclosure className="trip-settings" instant summary={() => 'Trip settings'}>
             <div className="menu">
               <button type="button" onClick={() => setEditor({ type: 'trip', trip })}>Edit trip</button>
               <button className="danger" type="button" onClick={() => setEditor({ type: 'deleteTrip', trip })}>Delete trip</button>
             </div>
-          </Disclosure>
+          </Disclosure>}
         </header>
-        <p className="trip-overview-meta">{formatTripDates(trip)}{trip.budget_usd !== null && <> · Budget {formatUSD(trip.budget_usd)}</>}</p>
-        <TripStays trip={trip} entries={data.entries} today={today} onEdit={actions.onEdit}
-          onAdd={() => setEditor({ type: 'entry', trip, stay: true })} />
+        <p className="trip-overview-meta">{formatTripDates(trip)}{trip.budget_usd !== null && <> · Budget {formatUSD(trip.budget_usd)}</>}
+          {!offline && trip.end_date >= today && <> · <span className="trip-offline-ready">{savedForOffline ? '✓ Offline ready' : 'Not saved for offline'}</span></>}
+        </p>
+        <TripStays trip={trip} entries={data.entries} today={today} onEdit={onEdit}
+          onAdd={offline ? undefined : () => setEditor({ type: 'entry', trip, stay: true })} />
         {notice.feedback}
       </div>
-      <TripTimeline trip={trip} entries={data.entries} today={today} {...actions}
-        onAdd={day => setEditor({ type: 'entry', trip, day })} />
+      <TripTimeline trip={trip} entries={data.entries} today={today} onEdit={onEdit}
+        onAdd={offline ? undefined : day => setEditor({ type: 'entry', trip, day })} />
     </>}
     {editor?.type === 'trip' && <TripForm trip={editor.trip} userId={userId} onClose={close} onSaved={saved => {
-      apply(previous => previous && { ...previous, trip: saved });
+      if (data) apply(id, (current = data) => ({ ...current, trip: saved }));
       close();
       notice.show();
     }} />}
     {editor?.type === 'entry' && <TripEntryForm
       trip={trip ?? editor.trip} entry={editor.entry} day={editor.day} stay={editor.stay} userId={userId}
       onClose={close} onSaved={saveEntry} onDeleted={removeEntry} />}
-    {editor?.type === 'deleteTrip' && <DeleteTripDialog trip={editor.trip} onClose={close} onDeleted={() => navigate('/trips', { replace: true })} />}
+    {editor?.type === 'deleteTrip' && <DeleteTripDialog trip={editor.trip} onClose={close} onDeleted={() => { apply(id, () => null); navigate('/trips', { replace: true }); }} />}
   </main>;
 }
 

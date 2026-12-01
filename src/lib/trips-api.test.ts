@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { editTrip, editTripEntry } from './trips-api';
+import { createTrip, createTripEntry, deleteTrip, deleteTripEntry, editTrip, editTripEntry } from './trips-api';
 import type { EntryInput, TripInput } from './trips';
 
 const { table, query } = vi.hoisted(() => ({
@@ -46,4 +46,19 @@ describe('Shared edits', () => {
     expect(query.update).toHaveBeenCalledExactlyOnceWith({ end_date: '2026-12-07' });
     expect(query.eq).toHaveBeenCalledExactlyOnceWith('id', 'trip');
   });
+});
+
+it('rejects every trip mutation before creating a Supabase request while offline', async () => {
+  vi.stubGlobal('navigator', { onLine: false });
+  const trip: TripInput = { name: 'Portland', start_date: '2026-12-01', end_date: '2026-12-08', budget_usd: null };
+  try {
+    const results = await Promise.allSettled([
+      createTrip('member', trip), editTrip('trip', trip, trip), deleteTrip('trip'),
+      createTripEntry('trip', 'member', original), editTripEntry('trip', 'entry', original, original), deleteTripEntry('trip', 'entry'),
+    ]);
+    expect(results.map(result => result.status)).toEqual(Array(6).fill('rejected'));
+    expect(table).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

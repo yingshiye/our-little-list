@@ -828,3 +828,7 @@ body:has(.trip-dialog[open]) { overflow: hidden; }
   .trips-page { padding: 12px; }
   .trip-dialog { padding: 12px; }
 }
+
+.offline-status { width: min(100% - 32px, 680px); margin: 10px auto 0; font-size: .85rem; }
+.trip-offline-ready { white-space: nowrap; }
+.shopping-content:not([hidden]) { display: contents; }
