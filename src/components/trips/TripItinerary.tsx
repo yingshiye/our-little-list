@@ -62,37 +62,43 @@ export function TripStays({ trip, entries, today, onAdd, onEdit }: EditEntry & {
   </section>;
 }
 
-function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, days: ReturnType<typeof itineraryDays>, first: number) {
+// Which days fit is decided when the page opens, then again only if the number of days, today or the
+// screen width changes. Re-measuring on content changes made other days close while reading an entry.
+function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCount: number, first: number) {
   const [expanded, setExpanded] = useState([0]);
   useLayoutEffect(() => {
     const list = timeline.current;
     if (!list) return;
-    const sections = [...list.querySelectorAll<HTMLElement>('[data-trip-day]')];
-    const headers = sections.map(section => section.querySelector<HTMLElement>('[data-day-header]')!);
-    const bodies = sections.map(section => section.querySelector<HTMLElement>('[data-day-body]')!);
+    let active = true;
+    let width = window.innerWidth;
     function measure() {
-      if (!list || !sections.length) return;
+      if (!list) return;
+      const sections = [...list.querySelectorAll<HTMLElement>('[data-trip-day]')];
+      if (!sections.length) return;
       const gap = parseFloat(getComputedStyle(list).rowGap) || 0;
-      const heights = headers.map((header, index) => {
-        const collapsed = header.offsetHeight + (index ? gap : 0);
-        return { collapsed, expanded: collapsed + bodies[index].offsetHeight };
+      const heights = sections.map((section, index) => {
+        const collapsed = section.querySelector<HTMLElement>('[data-day-header]')!.offsetHeight + (index ? gap : 0);
+        // Day bodies stay measurable while collapsed.
+        return { collapsed, expanded: collapsed + section.querySelector<HTMLElement>('[data-day-body]')!.offsetHeight };
       });
       const top = list.getBoundingClientRect().top + window.scrollY;
-      const fitted = expandedDays(heights, window.innerHeight - top, first);
-      setExpanded(previous => previous.length === fitted.length && fitted.every((day, index) => day === previous[index]) ? previous : fitted);
+      setExpanded(expandedDays(heights, window.innerHeight - top, first));
+    }
+    // Safari also fires resize when its toolbar shows or hides; only a width change (rotation) counts.
+    function resized() {
+      if (window.innerWidth === width) return;
+      width = window.innerWidth;
+      measure();
     }
     measure();
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
-    // Day bodies stay measurable while collapsed. Observe the trip summary too, as its height can change.
-    if (list.previousElementSibling) observer?.observe(list.previousElementSibling);
-    headers.forEach(header => observer?.observe(header));
-    bodies.forEach(body => observer?.observe(body));
-    window.addEventListener('resize', measure);
+    // Web fonts can change row heights after the first measurement.
+    if (document.fonts?.status === 'loading') void document.fonts.ready.then(() => { if (active) measure(); });
+    window.addEventListener('resize', resized);
     return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', measure);
+      active = false;
+      window.removeEventListener('resize', resized);
     };
-  }, [timeline, days, first]);
+  }, [timeline, dayCount, first]);
   return expanded;
 }
 
@@ -104,7 +110,7 @@ export function TripTimeline({ trip, entries, today, onAdd, onEdit }: EditEntry 
   const days = useMemo(() => itineraryDays(trip, entries), [trip, entries]);
   const todayNumber = tripDayNumber(trip, today);
   const first = todayNumber >= 1 && todayNumber <= days.length - 1 ? todayNumber - 1 : 0;
-  const autoExpanded = useExpandedDays(timeline, days, first);
+  const autoExpanded = useExpandedDays(timeline, days.length, first);
   const [manual, setManual] = useState<Record<string, boolean>>({});
 
   return <div className="trip-timeline" ref={timeline}>
