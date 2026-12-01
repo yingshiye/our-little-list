@@ -97,3 +97,11 @@
 - Claude 复核：自己重跑 build 和测试。**Codex 的「入口 764→82 kB」说法属实但会误导**：首屏总 JS 仍约 747 kB（只延后约 22 kB），收益主要是分块缓存和并行下载。真正的大头是 motion 172 kB，LazyMotion 可再省约 100 kB，未做。
 - 未验证：弱网只用 mock 测；真机、慢速网络、live Supabase 未测；页面在断网期间被关闭时，未完成的清理会丢（只存在内存里）。
 - 清理：读完全部 src/（约 6.4k 行）：每个文件都被引用，CSS 无死类名；只删了 motion.ts 里 2 个没用的导出和 2 个被否决的 logo 草稿；`.claude/`（本地设置）加入 .gitignore。更新了 README、PLAN、REQUIREMENTS 的状态。按三个检查点提交，每个检查点都跑过 build + test。
+
+## Trips 第一步（2026-11-30 至 12-01）
+- 起因：旅行信息散在聊天记录、备忘录、Notion。先做静态原型，用户认为第一版太复杂，砍掉卡片类型、Idea/Going、已付/计划；后来补上固定的 Stay 卡片（住处挂在某一天会找不到）。
+- 下发：Codex gpt-6.2-sol + high（~/.codex/high.config.toml；Codex 0.171 的 profile 是单独文件，不是 config.toml 里的 [profiles.*]）。
+- 第一轮一次完成，320 测试通过。Claude 假数据走查发现两处：选天控件没有日期（原型文件开工前已不在磁盘，任务书没写要带日期）；页面顶部太高，3 天行程就折叠。同一会话返工一轮，324 测试通过。
+- 教训：原型里约定的细节要写进任务书文字，不能只靠原型文件。
+- 验收：375px 浅深色走查（本地假后端）；编辑只提交改过的字段（抓到 PATCH 只含 address）；用户在 Supabase 执行 0003，核对两行符合预期，trips_rls_check.sql 返回 PASS。
+- 未验证：两个真实账号在界面上交叉编辑、iPhone 上的 Apple Maps 单点和多途经点链接、Safari 真机折叠高度。

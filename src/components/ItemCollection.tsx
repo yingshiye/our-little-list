@@ -153,7 +153,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
   }
 
   function priceLink(item: Item) {
-    return <Link className="price-link" state={{ from }} to={`/items/${item.id}#price`}>Add a price</Link>;
+    return <Link className="price-link" state={{ from }} to={`/shopping/items/${item.id}#price`}>Add a price</Link>;
   }
   function revealAdded(node: HTMLElement | null, id: string) {
     if (node && addedId === id && !node.dataset.added) {
@@ -237,7 +237,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
                   <article className="wish-card" ref={node => revealAdded(node, item.id)} title={item.name}>
                     {photo ? thumbnail(photo, 400, 300) : <WishInitial id={item.id} name={item.name} />}
                     <div className="wish-card-copy">
-                      <strong><Link className="wish-card-link" state={{ from }} to={`/items/${item.id}`}><span>{item.name}</span></Link></strong>
+                      <strong><Link className="wish-card-link" state={{ from }} to={`/shopping/items/${item.id}`}><span>{item.name}</span></Link></strong>
                       <div className="wish-card-price">{price ?? priceLink(item)}</div>
                       <div className="tags"><span className="tag-priority"><span aria-hidden="true">{priorityIcons[item.priority]} </span>{priorities[item.priority]}</span>{item.status !== 'want' && <StatusTag status={item.status} />}</div>
                       {ownerBadge(item)}
@@ -267,7 +267,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
                         event.currentTarget.querySelector('.item-name a')?.dispatchEvent(new MouseEvent('click', event.nativeEvent));
                       }}>
                       <td>{thumbnail(photo, 48)}</td>
-                      <td className="item-name"><Link title={item.name} state={{ from }} to={`/items/${item.id}`}><span>{item.name}</span></Link></td>
+                      <td className="item-name"><Link title={item.name} state={{ from }} to={`/shopping/items/${item.id}`}><span>{item.name}</span></Link></td>
                       <td>{priorities[item.priority]}</td><td className="item-store-count">{optionCount}</td><td>{price ?? priceLink(item)}</td><td>{statuses[item.status]}</td>
                       {owners && <td>{ownerBadge(item)}</td>}
                       <td className="item-note-count">{social?.comments.filter(note => note.item_id === item.id).length || ''}</td>

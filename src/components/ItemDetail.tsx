@@ -22,8 +22,11 @@ import { useDeletionNotice } from './DeletionNotice';
 export function ItemDetail({ item, list, options, storeHistory = options, photos = [], owner: isOwner, refresh, onDeleted, people }: { item: Item; list: List; options: Option[]; storeHistory?: readonly Option[]; photos?: Photo[]; owner: boolean; refresh: () => Promise<void>; onDeleted: () => Promise<void>; people?: SocialPeople }) {
   const location = useLocation();
   const from = location.state?.from;
-  const together = /^\/together\/?$/i.test(from?.pathname ?? '');
-  const owner = isOwner && !/^\/partner\/?$/i.test(from?.pathname ?? '');
+  const origin = typeof from?.pathname === 'string' ? from.pathname : '';
+  const listPath = origin === '/' || /^\/(partner|together)\/?$/i.test(origin)
+    ? `/shopping${origin === '/' ? '' : origin}` : origin;
+  const together = /^\/shopping\/together\/?$/i.test(listPath);
+  const owner = isOwner && !/^\/shopping\/partner\/?$/i.test(listPath);
   const chat = together && Boolean(people);
   const deletion = useDeletionNotice();
   const chosen = options.find(option => option.id === item.chosen_option_id);
@@ -203,7 +206,7 @@ export function ItemDetail({ item, list, options, storeHistory = options, photos
         }); }} /></div>)}
       <ConfirmDelete label="item" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteItem(item.id); await onDeleted(); }); }} />
     </section>;
-  return <section ref={detail} className="item-detail">{deletion.feedback}<Link state={{ restoreKey: from?.key }} to={from?.pathname ?? (isOwner ? '/' : '/partner')}>← Back to list</Link>
+  return <section ref={detail} className="item-detail">{deletion.feedback}<Link state={{ restoreKey: from?.key }} to={listPath || (isOwner ? '/shopping' : '/shopping/partner')}>← Back to list</Link>
     {chat && people ? <>
       <section className="chat-item-summary" aria-label="Wish summary" aria-busy={photoLoad.loading || undefined}>
         <div className="item-thumb" aria-hidden="true">

@@ -25,13 +25,13 @@ describe('Account guard (mocked Supabase, no network)', () => {
   it('shows login when signed out', () => { expect(render({})).toContain('Log in'); });
   it('shows setup without profile', () => { expect(render({ userId: 'a', member: true })).toContain('Make yourself at home'); });
   it('denies nonmembers even if they have a profile', () => { const html = render({ userId: 'a', member: false, profile }); expect(html).toContain('This account isn&#x27;t on the list'); expect(html).toContain('Log out'); expect(html).not.toContain('Notebook pages'); });
-  it('shows home for a member with profile', () => { const html = render({ userId: 'a', member: true, profile }); expect(html).toContain('Mine'); expect(html).toContain('Partner'); expect(html).toContain('Together'); });
-  it('uses the partner name', () => { expect(render({ userId: 'a', member: true, profile, partner: { ...profile, user_id: 'b', display_name: 'Bob' } }, '/partner')).toContain('<h1>Bob</h1>'); });
+  it('shows home for a member with profile', () => { const html = render({ userId: 'a', member: true, profile }, '/shopping'); expect(html).toContain('Mine'); expect(html).toContain('Partner'); expect(html).toContain('Together'); });
+  it('uses the partner name', () => { expect(render({ userId: 'a', member: true, profile, partner: { ...profile, user_id: 'b', display_name: 'Bob' } }, '/shopping/partner')).toContain('<h1>Bob</h1>'); });
   it('uses the partner color for the partner tab and the account color for Together', () => {
     const partner = { ...profile, user_id: 'b', display_name: 'Bob', color: '#99B7D2' };
     const state = { userId: 'a', member: true, profile, partner };
-    expect(render(state, '/partner')).toContain('--personal:#99B7D2');
-    expect(render(state, '/together')).toContain(`--personal:${profile.color}`);
+    expect(render(state, '/shopping/partner')).toContain('--personal:#99B7D2');
+    expect(render(state, '/shopping/together')).toContain(`--personal:${profile.color}`);
   });
   it('keeps data errors distinct from nonmembership', () => { expect(render({ userId: 'a', error: 'Network unavailable' })).toContain('Try again'); });
   it('keeps the guard closed while loading', () => { expect(render({ loading: true })).not.toContain('Log in'); });

@@ -186,7 +186,7 @@ it('omits owners on Mine cards and table rows', () => {
 
 it('renders other people’s cards as detail links without edit controls', () => {
   const card = html(render({ owners })).match(/<article class="wish-card"[^>]*>.*?<\/article>/g)
-    ?.find(article => /<a class="wish-card-link"[^>]*href="\/items\/coat"/.test(article));
+    ?.find(article => /<a class="wish-card-link"[^>]*href="\/shopping\/items\/coat"/.test(article));
   expect(card).toContain('Winter coat');
   expect(card).not.toMatch(/<button|<input|<form|<select|<textarea/);
 });
@@ -232,7 +232,7 @@ it('shares the same chosen-price text across views and sorts by USD cost includi
     expect(markup).toContain('¥98.00 ≈ $14.00');
     expect(markup).toContain('$16.00');
     expect(markup).toContain('Add a price');
-    expect(markup).toMatch(/<a class="price-link" href="\/items\/bag#price"[^>]*>Add a price<\/a>/);
+    expect(markup).toMatch(/<a class="price-link" href="\/shopping\/items\/bag#price"[^>]*>Add a price<\/a>/);
     expect(markup.indexOf('Winter coat')).toBeLessThan(markup.indexOf('Desk lamp'));
     expect(markup.indexOf('Desk lamp')).toBeLessThan(markup.indexOf('Add a price'));
   }

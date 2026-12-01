@@ -1,6 +1,6 @@
 import { Children, isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AccountGuard } from './App';
 import { Notebook } from './components/Notebook';
@@ -91,7 +91,7 @@ function authView() {
   if (!isValidElement<{ value: { state: typeof initialAuth; retry: () => void } }>(tree)) throw new Error('Expected the auth provider');
   return { ...tree.props.value, html: renderToStaticMarkup(<MemoryRouter>{tree}</MemoryRouter>) };
 }
-function notebookView(pathname = '/partner') {
+function notebookView(pathname = '/shopping/partner') {
   let tree: ReactNode;
   function NotebookProbe() {
     tree = renderWithHooks(Notebook);
@@ -104,7 +104,7 @@ function notebookView(pathname = '/partner') {
     },
     retry: vi.fn(),
     setProfile: vi.fn(),
-  }}><NotebookProbe /></AuthContext.Provider></MemoryRouter>);
+  }}><Routes><Route path="/shopping/*" element={<NotebookProbe />} /></Routes></AuthContext.Provider></MemoryRouter>);
   return { html, tree };
 }
 function button(tree: ReactNode, label: string): { onClick: () => void } | undefined {
@@ -300,7 +300,7 @@ it.each(['session', 'account'])('offers recovery while the %s is still pending a
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it.each(['/partner', '/items/missing'])('shows a busy skeleton and can retry a failed notebook load at %s', async pathname => {
+it.each(['/shopping/partner', '/shopping/items/missing'])('shows a busy skeleton and can retry a failed notebook load at %s', async pathname => {
   mocks.loadNotebook.mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValueOnce(emptyNotebook);
   expect(notebookView(pathname).html).toContain('aria-busy="true"');
   await flush();
@@ -324,7 +324,7 @@ it('shows the detail skeleton while the route code loads and then displays the w
       coupon_code: null, deadline: null, created_at: '', updated_at: '',
     }],
   });
-  const route = '/items/wish';
+  const route = '/shopping/items/wish';
   notebookView(route);
   await flush();
   const pending = notebookView(route).html;

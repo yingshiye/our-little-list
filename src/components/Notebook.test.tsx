@@ -42,7 +42,7 @@ vi.mock('react-router-dom', async importOriginal => {
   const actual = await importOriginal<typeof import('react-router-dom')>();
   return {
     ...actual,
-    useLocation: () => hooks.scope ? { pathname: '/items/i', key: 'test', hash: '', state: null } : actual.useLocation(),
+    useLocation: () => hooks.scope ? { pathname: '/shopping/items/i', key: 'test', hash: '', state: null } : actual.useLocation(),
   };
 });
 vi.mock('../lib/shopping', async importOriginal => ({
@@ -365,18 +365,18 @@ const people = {
 function renderFrom(owner: boolean, origin?: string, hash = '', options = [option]) {
   const wish = { ...item, owner_id: owner ? 'a' : 'b' };
   const state = origin ? { from: { pathname: origin, key: 'list' } } : null;
-  return renderToString(<MemoryRouter initialEntries={[{ pathname: '/items/i', hash, state }]}>
+  return renderToString(<MemoryRouter initialEntries={[{ pathname: '/shopping/items/i', hash, state }]}>
     <ItemDetail item={wish} list={list} options={options} people={people}
       owner={owner} refresh={async () => {}} onDeleted={async () => {}} />
   </MemoryRouter>);
 }
 
 it.each([true, false])('puts the thread before collapsed item details from Together (owner: %s)', owner => {
-  const html = renderFrom(owner, '/together');
+  const html = renderFrom(owner, '/shopping/together');
   const summary = html.match(/<section class="chat-item-summary".*?<\/section>/)?.[0];
   for (const text of ['item-thumb', 'Coat', '¥720.00', 'Taobao', owner ? 'Alice' : 'Bob']) expect(summary).toContain(text);
   expect(html).not.toContain('photo-gallery');
-  expect(html).toContain('href="/together"');
+  expect(html).toContain('href="/shopping/together"');
   expect(html).toContain('Talk about it');
   expect(html).toContain('aria-label="Want it badly"');
   expect(html).not.toContain('aria-label="Edit item name"');
@@ -393,20 +393,20 @@ it.each([true, false])('puts the thread before collapsed item details from Toget
 });
 
 it('opens Details and stores for a price link from Together', () => {
-  const html = renderFrom(true, '/together', '#price');
+  const html = renderFrom(true, '/shopping/together', '#price');
   expect(html).toContain('class="disclosure chat-item-details" open=""');
   expect(html).toMatch(/<dialog[^>]*class="quick-edit-sheet".*?Edit store.*?name="store-price"/);
   expect(html.match(/<article class="option-card">.*?<\/article>/)?.[0]).toContain('Open product link');
 });
 
 it('opens the inline add-store form for a price link when there are no stores yet', () => {
-  const html = renderFrom(true, '/', '#price', []);
+  const html = renderFrom(true, '/shopping', '#price', []);
   expect(html).toMatch(/<form class="option-form".*?name="store-price"/);
   expect(html).not.toContain('class="quick-edit-sheet"');
 });
 
-it('keeps owner editors above the collapsed note chip from /', () => {
-  const html = renderFrom(true, '/');
+it('keeps owner editors above the collapsed note chip from /shopping', () => {
+  const html = renderFrom(true, '/shopping');
   const eachInOrder = ['<h1>Coat</h1>', 'Add photo', 'Chosen store', 'Edit details', 'Where to buy', 'Add a store', 'note-chip'].map(label => html.indexOf(label));
   expect(eachInOrder[0]).toBeGreaterThan(-1);
   expect(eachInOrder.slice(1).every((index, i) => index > eachInOrder[i])).toBe(true);
@@ -415,8 +415,8 @@ it('keeps owner editors above the collapsed note chip from /', () => {
   expect(html).not.toContain('aria-label="Write a note"');
 });
 
-it('puts read-only partner details before reactions and the composer from /partner', () => {
-  const html = renderFrom(false, '/partner');
+it('puts read-only partner details before reactions and the composer from /shopping/partner', () => {
+  const html = renderFrom(false, '/shopping/partner');
   expect(html).toContain('Talk about it');
   expect(html).not.toContain('Save item');
   expect(html).not.toContain('Add a store');
@@ -476,8 +476,8 @@ it('defaults a new activity to the latest exchange rate', () => {
 });
 
 const itemPhoto = { id: 'photo', item_id: item.id, option_id: null, owner_id: item.owner_id, path_full: 'photo-full.jpg', path_thumb: 'photo-thumb.jpg', width: 1200, height: 2400, created_at: '' };
-function renderPhotoDetail(owner: boolean, photos = [itemPhoto], origin = '/') {
-  const entry = { pathname: '/items/i', state: { from: { pathname: origin, key: 'list' } } };
+function renderPhotoDetail(owner: boolean, photos = [itemPhoto], origin = '/shopping') {
+  const entry = { pathname: '/shopping/items/i', state: { from: { pathname: origin, key: 'list' } } };
   return renderToString(<MemoryRouter initialEntries={[entry]}><ItemDetail item={{ ...item, main_photo_id: photos[0]?.id ?? null }} list={list} options={[option]} photos={photos} owner={owner} refresh={async () => {}} onDeleted={async () => {}} /></MemoryRouter>);
 }
 it('offers a single-file Add photo picker when the item has no photo', () => {
@@ -498,7 +498,7 @@ it('places the owner photo trigger below the name and above the store details', 
   expect(optionCard).toContain('Remove');
   expect(optionCard).not.toContain('photo-gallery');
 });
-it.each([[false, '/'], [true, '/partner']] as const)('renders view-only photos for owner=%s from %s', (owner, origin) => {
+it.each([[false, '/shopping'], [true, '/shopping/partner']] as const)('renders view-only photos for owner=%s from %s', (owner, origin) => {
   const html = renderPhotoDetail(owner, [itemPhoto], origin);
   expect(html).toContain('<h1>Coat</h1><div class="photo-gallery" aria-busy="true">');
   expect(html).toContain('aria-label="Photo of Coat, open viewer"');

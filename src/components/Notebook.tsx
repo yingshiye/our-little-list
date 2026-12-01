@@ -72,14 +72,14 @@ export function BudgetPanel({ items, options, budget, list, person, readOnly = f
     const item = items.find(i => budgetSummary([i], options, undefined, list)[field] > 0);
     if (!item) return null;
     const label = field === 'unpriced' ? (count === 1 ? 'item needs a price' : 'items need a price') : (count === 1 ? 'item has no store picked' : 'items have no store picked');
-    const to = `/items/${item.id}#price`;
+    const to = `/shopping/items/${item.id}#price`;
     const text = <><Icon kind="flag" />{count} {label}</>;
     return <div>{routed ? <BudgetLink to={to}>{text}</BudgetLink> : <a href={to}>{text}</a>}</div>;
   }
   return <section className="budget" style={person ? { '--personal': person.color } as CSSProperties : undefined}>
     <h2 className="budget-heading">{person ? <><Avatar animal={person.animal} color={person.color} size={36} /><span>{person.display_name}</span></> : 'My budget'}</h2>
     {budget ? <p className="budget-main"><strong className={s.remaining < 0 ? 'budget-warning' : undefined}>{s.remaining < 0 ? `Over by ${formatUSD(-s.remaining)}` : `${formatUSD(s.remaining)} left`}</strong> of {formatUSD(amount)}</p>
-      : readOnly ? <p>{person?.display_name} hasn’t set a budget yet.</p> : routed ? <Link to="/settings">Set your budget</Link> : <a href="/settings">Set your budget</a>}
+      : readOnly ? <p>{person?.display_name} hasn’t set a budget yet.</p> : routed ? <Link to="/shopping/settings">Set your budget</Link> : <a href="/shopping/settings">Set your budget</a>}
     {amount > 0 && <>
       <div className={isOver ? 'budget-progress is-over' : 'budget-progress'} data-shake={shake ? true : undefined} role="progressbar"
         aria-valuenow={Math.min(total, amount)} aria-valuemax={amount}
@@ -100,7 +100,7 @@ function DetailRoute({ data, people, refresh, select, showDeparture, notify }: {
 }) {
   const { id } = useParams(); const navigate = useNavigate(); const location = useLocation(); const item = data.items.find(i => i.id === id); const list = data.lists.find(l => l.id === item?.list_id);
   useEffect(() => { if (list) select(list.id); }, [list?.id]);
-  if (!item || !list) return <><RouteScroll /><p>Item not found. <Link to="/">Back to notebook</Link></p></>;
+  if (!item || !list) return <><RouteScroll /><p>Item not found. <Link to="/shopping">Back to notebook</Link></p></>;
   const options = data.options.filter(option => option.item_id === item.id);
   const photos = data.photos.filter(photo => photo.item_id === item.id);
   return <LazyPageError key={item.id}><Suspense fallback={<DetailFallback />}><RouteScroll /><ItemDetail key={location.hash === '#price' ? `${item.id}:${location.key}` : item.id} item={item} list={list} options={options} storeHistory={data.options} photos={photos}
@@ -108,13 +108,13 @@ function DetailRoute({ data, people, refresh, select, showDeparture, notify }: {
       await refresh();
       const index = data.items.filter(row => row.list_id === list.id && row.owner_id === item.owner_id).findIndex(row => row.id === item.id);
       showDeparture({ item, options, index, photo: photos.find(photo => photo.id === item.main_photo_id) ?? photos[0] });
-      navigate('/');
+      navigate('/shopping');
       notify(item.name);
     }} /></Suspense></LazyPageError>;
 }
 export function NotebookSkeleton({ pathname, table = false }: { pathname: string; table?: boolean }) {
-  const detail = /^\/items\//i.test(pathname);
-  const together = /^\/together\/?$/i.test(pathname);
+  const detail = /^\/shopping\/items\//i.test(pathname);
+  const together = /^\/shopping\/together\/?$/i.test(pathname);
   return <div aria-busy="true">
     <div className="notebook-skeleton" aria-hidden="true">
       <div className="skeleton-block skeleton-heading" />
@@ -189,9 +189,10 @@ export function Notebook() {
   const [social, setSocial] = useState<SocialData>();
   const [socialError, setSocialError] = useState(false);
   const [socialAttempt, setSocialAttempt] = useState(0);
-  const isDetail = /^\/items\/[^/]+\/?$/i.test(pathname);
-  const isOverview = /^\/(partner|together)\/?$/i.test(pathname);
-  const showCollections = pathname === '/' || isOverview;
+  const isMine = /^\/shopping\/?$/i.test(pathname);
+  const isDetail = /^\/shopping\/items\/[^/]+\/?$/i.test(pathname);
+  const isOverview = /^\/shopping\/(partner|together)\/?$/i.test(pathname);
+  const showCollections = isMine || isOverview;
   const socialPending = showCollections && Boolean(data?.lists.length) && !social && !socialError;
   const slowSocial = useSlowLoad(socialPending, socialAttempt);
   useEffect(() => {
@@ -207,11 +208,11 @@ export function Notebook() {
     return () => { active = false; };
   }, [showCollections, userId, socialAttempt]);
   useEffect(() => {
-    if (!departing || pathname !== '/') return;
+    if (!departing || !isMine) return;
     // Let Motion measure the pre-deletion layout before removing the visual copy.
     const frame = requestAnimationFrame(() => setDeparting(undefined));
     return () => cancelAnimationFrame(frame);
-  }, [departing, pathname]);
+  }, [departing, isMine]);
   async function refresh() {
     refreshRevision.current++;
     const loaded = await loadNotebook();
@@ -272,8 +273,8 @@ export function Notebook() {
   function select(id: string) { setSelected(id); rememberActivity(storageKey, id); }
   const list = data?.lists.find(l => l.id === selected) ?? data?.lists[0];
   useEffect(() => { if (list) select(list.id); }, [list?.id]);
-  if (!data) return <>{/^\/partner\/?$/i.test(pathname) && <h1>{partnerName}</h1>}
-    {loading && <NotebookSkeleton pathname={pathname} table={readPreferences(`our-little-list:view:${userId}:${pathname.slice(1) || 'mine'}`).view === 'table'} />}
+  if (!data) return <>{/^\/shopping\/partner\/?$/i.test(pathname) && <h1>{partnerName}</h1>}
+    {loading && <NotebookSkeleton pathname={pathname} table={readPreferences(`our-little-list:view:${userId}:${pathname.split('/')[2]?.toLowerCase() || 'mine'}`).view === 'table'} />}
     {error ? <p role="alert">{error}</p> : <p className={slowLoad ? undefined : "visually-hidden"} role="status">{slowLoad ? 'This is taking longer than usual.' : 'Loading wishes…'}</p>}
     {(error || slowLoad) && <button onClick={retryLoad}>Try again</button>}
     {loading && slowLoad && <button onClick={() => {
@@ -283,8 +284,8 @@ export function Notebook() {
     {signOutError && <FocusError message={signOutError} />}
   </>;
   async function saved(id: string) { await refresh(); select(id); }
-  const createActivity = async (id: string) => { await saved(id); navigate('/'); notice.show(); };
-  if (!list && isDetail) return <><RouteScroll /><p>Item not found. <Link to="/">Back to notebook</Link></p></>;
+  const createActivity = async (id: string) => { await saved(id); navigate('/shopping'); notice.show(); };
+  if (!list && isDetail) return <><RouteScroll /><p>Item not found. <Link to="/shopping">Back to notebook</Link></p></>;
   if (!list) return <><RouteScroll />{notice.feedback}{deletion.feedback}{isOverview ? <p>No activity yet.</p> : <ActivityForm activities={data.lists} userId={userId} onSaved={createActivity} />}</>;
   const items = data.items.filter(i => i.list_id === list.id);
   const own = items.filter(i => i.owner_id === userId), partner = items.filter(i => i.owner_id !== userId);
@@ -302,27 +303,27 @@ export function Notebook() {
   return <>{!isDetail && <RouteScroll />}{notice.feedback}{deletion.feedback}{showCollections && <details key={pathname} className="disclosure activity-switch"><summary>{list.name} <u>Change</u></summary><div className="activity-bar">
       <label className="field"><span>Current activity</span><select value={list.id} onChange={e => {
         select(e.target.value);
-        if (!isOverview) navigate('/');
+        if (!isOverview) navigate('/shopping');
       }}>{data.lists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
-      <Link to="/settings">Activity settings</Link><Link to="/activities/new">New activity</Link>
+      <Link to="/shopping/settings">Activity settings</Link><Link to="/shopping/activities/new">New activity</Link>
     </div></details>}
     {showCollections && (socialError || slowSocial) && <>
       <p role="status">{socialError ? 'Could not load notes and reactions.' : 'Notes and reactions are taking longer than usual.'}</p>
       <button type="button" onClick={() => { setSocialError(false); setSocialAttempt(n => n + 1); }}>Try again</button>
     </>}
     <Routes>
-      <Route path="/" element={<motion.div key="mine" initial={departingMine ? false : pageIn} animate={settled} transition={enter}><h1 className="visually-hidden">Mine</h1>
+      <Route index element={<motion.div key="mine" initial={departingMine ? false : pageIn} animate={settled} transition={enter}><h1 className="visually-hidden">Mine</h1>
         <BudgetPanel items={own} options={data.options} budget={myBudget} list={list} />
         <WishEntry empty={!own.length} onAdded={setAddedId} key={`${userId}:${list.id}`} listId={list.id} userId={userId} refresh={refresh} />
         <ItemCollection key={viewKey('mine')} storageKey={viewKey('mine')} {...collection} items={own}
           addedId={addedId} onRevealed={() => setAddedId(undefined)} guide emptyMessage="" departing={departingMine} />
       </motion.div>} />
-      <Route path="/partner" element={<motion.div key="partner" initial={pageIn} animate={settled} transition={enter}><h1>{partnerName}</h1>
+      <Route path="partner" element={<motion.div key="partner" initial={pageIn} animate={settled} transition={enter}><h1>{partnerName}</h1>
         <BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} person={partnerPerson} readOnly />
         <ItemCollection key={viewKey('partner')} storageKey={viewKey('partner')} {...collection} items={partner}
           emptyMessage={`${partnerName} hasn't added anything yet.`} />
       </motion.div>} />
-      <Route path="/together" element={<motion.div key="together" initial={pageIn} animate={settled} transition={enter}><h1>Together</h1>
+      <Route path="together" element={<motion.div key="together" initial={pageIn} animate={settled} transition={enter}><h1>Together</h1>
         <div className="together-budgets">
           <BudgetPanel items={own} options={data.options} budget={myBudget} list={list} person={me} />
           <BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} person={partnerPerson} readOnly />
@@ -330,8 +331,8 @@ export function Notebook() {
         <ItemCollection key={viewKey('together')} storageKey={viewKey('together')} {...collection} items={items}
           owners={people} emptyMessage="Neither of you has added any wishes yet." />
       </motion.div>} />
-      <Route path="/settings" element={<ActivityForm key={list.id} list={list} activities={data.lists} userId={userId} budget={myBudget} showForwarding={hasCnyItems(own, data.options) || myBudget?.forwarding_amount != null} onSaved={saved} onDeleted={async () => { await refresh(); navigate('/'); deletion.show(list.name); }} />} />
-      <Route path="/activities/new" element={<ActivityForm activities={data.lists} defaultFx={data.lists[0]?.fx_cny_per_usd} userId={userId} onSaved={createActivity} />} />
-      <Route path="/items/:id" element={<DetailRoute data={data} people={people} refresh={refresh} select={select} showDeparture={setDeparting} notify={deletion.show} />} /><Route path="*" element={<p>Page not found. <Link to="/">Back to notebook</Link></p>} />
+      <Route path="settings" element={<ActivityForm key={list.id} list={list} activities={data.lists} userId={userId} budget={myBudget} showForwarding={hasCnyItems(own, data.options) || myBudget?.forwarding_amount != null} onSaved={saved} onDeleted={async () => { await refresh(); navigate('/shopping'); deletion.show(list.name); }} />} />
+      <Route path="activities/new" element={<ActivityForm activities={data.lists} defaultFx={data.lists[0]?.fx_cny_per_usd} userId={userId} onSaved={createActivity} />} />
+      <Route path="items/:id" element={<DetailRoute data={data} people={people} refresh={refresh} select={select} showDeparture={setDeparting} notify={deletion.show} />} /><Route path="*" element={<p>Page not found. <Link to="/shopping">Back to notebook</Link></p>} />
     </Routes></>;
 }

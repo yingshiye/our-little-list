@@ -12,3 +12,26 @@ export type Photo = Created & { id: string; item_id: string; option_id: string |
 export type Comment = Created & { id: string; item_id: string; author_id: string; body: string };
 export type Reaction = Member & { item_id: string; emoji: 'heart' | 'love' | 'meh' | 'no' };
 export type PhotoPaths = Pick<Photo, 'path_full' | 'path_thumb'>;
+export type Trip = Created & {
+  id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  budget_usd: number | null;
+  created_by: string;
+};
+export type TripEntry = Created & {
+  id: string;
+  trip_id: string;
+  title: string;
+  day_number: number | null;
+  time: string | null;
+  address: string | null;
+  notes: string | null;
+  link: string | null;
+  cost_usd: number | null;
+  is_stay: boolean;
+  end_day_number: number | null;
+  created_by: string;
+  updated_at: string;
+};

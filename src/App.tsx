@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type CSSProperties, type ReactNode } from 'react';
 import { LayoutGroup, MotionConfig, motion } from 'motion/react';
-import { NavLink, Route, Routes, Navigate, useLocation, useMatch, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, Navigate, matchPath, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { signIn, signOut, saveProfile, validateProfile } from './lib/account';
 import { Notebook, NotebookSkeleton } from './components/Notebook';
 import { Avatar, animals, colors, defaultColors } from './components/Avatar';
-import type { ProfileInput } from './lib/types';
+import type { Profile, ProfileInput } from './lib/types';
 import { layout } from './motion';
 import { WritingControl } from './components/MotionFeedback';
 import { FocusError, useFeedback } from './components/Feedback';
 import { RouteScroll } from './components/RouteScroll';
+import { TripListPage, TripRoute } from './components/Trips';
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Try again.';
 function Logout() {
   const [error, setError] = useState('');
@@ -44,7 +45,7 @@ export function ProfileSetup() {
     event.preventDefault(); if (busy) return; notice.clear(); if (!validateProfile(input) || !state.userId) { setError('Enter a name (1–80 characters).'); return; }
     setBusy(true); setError('');
     try { const profile = await saveProfile(state.userId, input);
-      if (!state.profile) navigate('/profile', { replace: true, state: { profileSaved: true } });
+      if (!state.profile) navigate('/profile', { replace: true, state: { profileSaved: true, fromChoice: true } });
       setProfile(profile); notice.show(); button.current?.focus({ preventScroll: true }); } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
   return <main className="paper narrow"><h1>{state.profile ? 'Your little portrait' : 'Make yourself at home'}</h1><Avatar {...input} size={100} />
@@ -52,26 +53,46 @@ export function ProfileSetup() {
       <fieldset><legend>Choose an animal</legend><div className="choices">{animals.map(animal => <button type="button" key={animal} aria-label={animal} aria-pressed={input.animal === animal} onClick={() => setInput({ ...input, animal, color: defaultColors[animal] })}><Avatar animal={animal} color={defaultColors[animal]} /></button>)}</div></fieldset>
       <fieldset><legend>Your color</legend><div className="choices">{colors.map(color => <button className="swatch" type="button" key={color} aria-label={`Color ${color}`} aria-pressed={input.color === color} onClick={() => setInput({ ...input, color })}><span style={{ backgroundColor: color }}>{input.color === color ? '✓' : ''}</span></button>)}</div></fieldset>
       <WritingControl busy={busy}><button ref={button} aria-disabled={busy} disabled={!validateProfile(input)} aria-description={busy ? 'Saving…' : undefined}>Save profile</button></WritingControl>{notice.feedback}{error && <FocusError message={error} />}
-    </form>{state.profile && <button onClick={() => navigate('/')}>Back to notebook</button>}<Logout /></main>;
+    </form>{state.profile && <button onClick={() => navigate(routeState?.fromChoice ? '/' : '/shopping')}>{routeState?.fromChoice ? 'Back to home' : 'Back to notebook'}</button>}<Logout /></main>;
 }
 function NotebookTab({ to, children }: { to: string; children: ReactNode }) {
-  return <NavLink to={to} end={to === '/'}>{({ isActive }) => <>
+  return <NavLink to={to} end={to === '/shopping'}>{({ isActive }) => <>
     <span className="tab-label">{children}</span>
     {isActive && <motion.span className="tab-underline" layoutId="notebook-tab" transition={layout} aria-hidden="true" />}
   </>}</NavLink>;
 }
-function Home() {
+function AccountMenu({ profile, fromChoice }: { profile: Profile; fromChoice?: boolean }) {
+  return <details className="account"><summary aria-label="Account menu"><Avatar animal={profile.animal} color={profile.color} /></summary><div className="menu">
+    <Link to="/profile" state={fromChoice ? { fromChoice } : undefined}>Edit profile</Link><Logout />
+  </div></details>;
+}
+function ChoicePage() {
+  const { state } = useAuth();
+  return <main className="paper narrow choice-page">
+    <RouteScroll />
+    <header><h1 className="brand"><img src="/logo.svg" alt="" width="36" height="36" />our little list</h1><AccountMenu profile={state.profile!} fromChoice /></header>
+    <nav aria-label="Choose a space"><Link to="/shopping">Shopping</Link><Link to="/trips">Trips</Link></nav>
+  </main>;
+}
+function Shopping() {
   const { state } = useAuth(); const profile = state.profile!; const partner = state.partner?.display_name ?? 'Partner';
-  const personal = useMatch('/partner') ? state.partner?.color ?? defaultColors.bear : profile.color;
-  return <div className="notebook" style={{ '--personal': personal } as CSSProperties}><header><span className="brand"><img src="/logo.svg" alt="" width="36" height="36" />our little list</span><details className="account"><summary aria-label="Account menu"><Avatar animal={profile.animal} color={profile.color} /></summary><div className="menu"><NavLink to="/profile">Edit profile</NavLink><Logout /></div></details></header>
-    <LayoutGroup><nav aria-label="Notebook pages"><NotebookTab to="/">Mine</NotebookTab><NotebookTab to="/partner">{partner}</NotebookTab><NotebookTab to="/together">Together</NotebookTab></nav></LayoutGroup>
+  const personal = useMatch('/shopping/partner') ? state.partner?.color ?? defaultColors.bear : profile.color;
+  return <div className="notebook" style={{ '--personal': personal } as CSSProperties}><header><Link className="brand" to="/" aria-label="our little list home"><img src="/logo.svg" alt="" width="36" height="36" />our little list</Link><AccountMenu profile={profile} /></header>
+    <LayoutGroup><nav aria-label="Notebook pages"><NotebookTab to="/shopping">Mine</NotebookTab><NotebookTab to="/shopping/partner">{partner}</NotebookTab><NotebookTab to="/shopping/together">Together</NotebookTab></nav></LayoutGroup>
     <main className="paper"><Notebook /></main></div>;
+}
+const legacyShopping = ['/partner', '/together', '/items/:id', '/settings', '/activities/new'];
+
+function LegacyShoppingRedirect() {
+  const { pathname, search, hash, state } = useLocation();
+  return <Navigate replace to={{ pathname: `/shopping${pathname}`, search, hash }} state={state} />;
 }
 function OpeningNotebook({ slow, retry }: { slow?: boolean; retry: () => void }) {
   const { pathname } = useLocation();
-  return <main className="paper notebook">
+  const shoppingPath = legacyShopping.some(path => matchPath(path, pathname)) ? `/shopping${pathname}` : pathname;
+  return <main className="paper notebook" aria-busy="true">
     <p role="status">{slow ? 'This is taking longer than usual.' : 'Opening your notebook…'}</p>
-    <NotebookSkeleton pathname={pathname} />
+    {matchPath('/shopping/*', shoppingPath) && <NotebookSkeleton pathname={shoppingPath} />}
     {slow && <button onClick={retry}>Try again</button>}
   </main>;
 }
@@ -82,6 +103,14 @@ export function AccountGuard() {
   if (!state.userId) return <Login />;
   if (!state.member) return <main className="paper narrow"><h1>This account isn't on the list</h1><p>Ask the notebook owner to add your account.</p><Logout /></main>;
   if (!state.profile) return <ProfileSetup />;
-  return <Routes><Route path="/profile" element={<><RouteScroll /><ProfileSetup /></>} /><Route path="*" element={<Home />} /></Routes>;
+  return <Routes>
+    <Route path="/" element={<ChoicePage />} />
+    <Route path="/profile" element={<><RouteScroll /><ProfileSetup /></>} />
+    <Route path="/shopping/*" element={<Shopping />} />
+    {legacyShopping.map(path => <Route key={path} path={path} element={<LegacyShoppingRedirect />} />)}
+    <Route path="/trips" element={<TripListPage userId={state.userId} />} />
+    <Route path="/trips/:id" element={<TripRoute userId={state.userId} />} />
+    <Route path="*" element={<main className="paper narrow"><RouteScroll /><p>Page not found.</p><Link to="/">← Home</Link></main>} />
+  </Routes>;
 }
 export default function App() { return <MotionConfig reducedMotion="user"><AuthProvider><AccountGuard /></AuthProvider></MotionConfig>; }
