@@ -13,7 +13,7 @@ const row: TripEntry = {
   address: '中文地址', notes: 'Door code', cost_usd: null, is_stay: true, link: 'javascript:alert(1)',
   created_at: '2026-11-30T12:00:00Z', updated_at: '2026-11-30T12:00:00Z', created_by: 'a',
 };
-const actions = { onAdd: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() };
+const actions = { onAdd: vi.fn(), onEdit: vi.fn() };
 
 describe('Trip UI', () => {
   it('uses a four-column choice group with dates and Not sure for seven days, and defaults to the selected day', () => {
@@ -80,7 +80,7 @@ describe('Trip UI', () => {
     expect(markup).toContain('class="trip-add-stay"');
     expect(markup).toContain('>Open link</a>');
   });
-  it('puts the stay delete trigger inside Edit stay and keeps regular entry delete in the timeline', () => {
+  it('puts delete inside the edit form for stays and entries, not in the timeline', () => {
     const stayEditor = renderToStaticMarkup(<TripEntryForm trip={trip} userId="a" entry={row}
       onSaved={vi.fn()} onClose={vi.fn()} onDeleted={vi.fn()} />);
     expect(stayEditor).toContain('aria-label="Delete stay"');
@@ -88,8 +88,8 @@ describe('Trip UI', () => {
     const entry = { ...row, is_stay: false };
     const entryEditor = renderToStaticMarkup(<TripEntryForm trip={trip} userId="a" entry={entry}
       onSaved={vi.fn()} onClose={vi.fn()} onDeleted={vi.fn()} />);
-    expect(entryEditor).not.toContain('aria-label="Delete stay"');
+    expect(entryEditor).toContain('aria-label="Delete entry"');
     const timeline = renderToStaticMarkup(<TripTimeline trip={trip} entries={[entry]} today="2026-12-03" {...actions} />);
-    expect(timeline).toContain('>Delete</button>');
+    expect(timeline).not.toContain('>Delete</button>');
   });
 });

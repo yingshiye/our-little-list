@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Trip, TripEntry } from './types';
-import { appleDirections, dayRoute, expandedDays, itineraryDays, savedTripLink, selectStays, tripCountdown, tripLength, tripLink, validateTrip } from './trips';
+import { appleDirections, dayRoute, expandedDays, formatTripTime, itineraryDays, savedTripLink, selectStays, tripCountdown, tripLength, tripLink, validateTrip } from './trips';
 
 const trip: Trip = {
   id: 'trip', name: 'Coast', start_date: '2026-12-01', end_date: '2026-12-07',
@@ -101,5 +101,11 @@ describe('Trip entry links', () => {
     expect(savedTripLink(' HtTp://example.com/my path ')).toBe('http://example.com/my%20path');
     expect(savedTripLink('https://example.com/')).toBe('https://example.com/');
     expect(savedTripLink('   ', 'https://example.com/')).toBeNull();
+  });
+});
+
+describe('formatTripTime', () => {
+  it.each([['00:00', '12:00 AM'], ['00:05:00', '12:05 AM'], ['09:30', '9:30 AM'], ['12:00:00', '12:00 PM'], ['15:00:00', '3:00 PM'], ['23:59', '11:59 PM']])('shows %s as %s', (stored, shown) => {
+    expect(formatTripTime(stored)).toBe(shown);
   });
 });

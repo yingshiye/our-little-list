@@ -144,22 +144,9 @@ function DeleteTripDialog({ trip, onClose, onDeleted }: {
     }} />;
 }
 
-function DeleteEntryDialog({ entry, onClose, onDeleted }: {
-  entry: TripEntry; onClose: () => void; onDeleted: () => void;
-}) {
-  const action = useWrite();
-  return <DeleteDialog title={entry.is_stay ? 'Delete stay?' : 'Delete entry?'}
-    message={<p>Delete {entry.title}? This cannot be undone.</p>} action={action} onClose={onClose}
-    onDelete={async () => {
-      await deleteTripEntry(entry.trip_id, entry.id);
-      onDeleted();
-    }} />;
-}
-
 type TripEditor =
   | { type: 'trip' | 'deleteTrip'; trip: Trip }
-  | { type: 'entry'; trip: Trip; entry?: TripEntry; day?: number | null; stay?: boolean }
-  | { type: 'deleteEntry'; entry: TripEntry };
+  | { type: 'entry'; trip: Trip; entry?: TripEntry; day?: number | null; stay?: boolean };
 
 function TripPage({ id, userId }: { id: string; userId: string }) {
   const load = useCallback(() => loadTrip(id), [id]);
@@ -188,7 +175,6 @@ function TripPage({ id, userId }: { id: string; userId: string }) {
   const trip = data?.trip;
   const actions = trip && {
     onEdit: (entry: TripEntry) => setEditor({ type: 'entry', trip, entry }),
-    onDelete: (entry: TripEntry) => setEditor({ type: 'deleteEntry', entry }),
   };
   return <main className="paper trips-page">
     <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link><Link className="trip-back" to="/">Home</Link></div>
@@ -223,7 +209,6 @@ function TripPage({ id, userId }: { id: string; userId: string }) {
       trip={trip ?? editor.trip} entry={editor.entry} day={editor.day} stay={editor.stay} userId={userId}
       onClose={close} onSaved={saveEntry} onDeleted={removeEntry} />}
     {editor?.type === 'deleteTrip' && <DeleteTripDialog trip={editor.trip} onClose={close} onDeleted={() => navigate('/trips', { replace: true })} />}
-    {editor?.type === 'deleteEntry' && <DeleteEntryDialog entry={editor.entry} onClose={close} onDeleted={() => removeEntry(editor.entry)} />}
   </main>;
 }
 

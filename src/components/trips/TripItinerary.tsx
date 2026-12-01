@@ -1,17 +1,16 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatUSD } from '../../lib/money';
-import { appleDirections, dayRoute, expandedDays, formatTripDay, itineraryDays, selectStays, tripDayNumber, tripLength, tripLink } from '../../lib/trips';
+import { appleDirections, dayRoute, expandedDays, formatTripDay, formatTripTime, itineraryDays, selectStays, tripDayNumber, tripLength, tripLink } from '../../lib/trips';
 import type { Trip, TripEntry } from '../../lib/types';
 import { Disclosure } from '../Disclosure';
 
 type EditEntry = { onEdit: (entry: TripEntry) => void };
-type EntryActions = EditEntry & { onDelete: (entry: TripEntry) => void };
 
 function MapsLink({ href, children }: { href?: string; children: string }) {
   return href ? <a className="trip-link" href={href} target="_blank" rel="noopener noreferrer">{children}</a> : null;
 }
 
-function EntryDetails({ entry, onEdit, onDelete }: EditEntry & { entry: TripEntry; onDelete?: EntryActions['onDelete'] }) {
+function EntryDetails({ entry, onEdit }: EditEntry & { entry: TripEntry }) {
   const link = tripLink(entry.link);
   return <div className="trip-entry-details">
     {entry.address && <p>{entry.address}</p>}
@@ -21,7 +20,6 @@ function EntryDetails({ entry, onEdit, onDelete }: EditEntry & { entry: TripEntr
       <MapsLink href={appleDirections([entry.address])}>Directions</MapsLink>
       {link && <a className="trip-link" href={link} target="_blank" rel="noopener noreferrer">Open link</a>}
       <button type="button" onClick={() => onEdit(entry)}>Edit</button>
-      {onDelete && <button className="danger" type="button" onClick={() => onDelete(entry)}>Delete</button>}
     </div>
   </div>;
 }
@@ -98,7 +96,7 @@ function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, days:
   return expanded;
 }
 
-export function TripTimeline({ trip, entries, today, onAdd, ...actions }: EntryActions & {
+export function TripTimeline({ trip, entries, today, onAdd, onEdit }: EditEntry & {
   trip: Trip; entries: TripEntry[]; today: string; onAdd: (day: number | null) => void;
 }) {
   const timeline = useRef<HTMLDivElement>(null);
@@ -127,10 +125,10 @@ export function TripTimeline({ trip, entries, today, onAdd, ...actions }: EntryA
               <MapsLink href={dayRoute(group)}>Route</MapsLink>
             </div>
             {group.entries.map(entry => <Disclosure className="trip-entry" key={entry.id} instant summary={() => <>
-              {entry.time && <time>{entry.time.slice(0, 5)}</time>}
+              {entry.time && <time>{formatTripTime(entry.time)}</time>}
               <span>{entry.title}</span>
             </>}>
-              <EntryDetails entry={entry} {...actions} />
+              <EntryDetails entry={entry} onEdit={onEdit} />
             </Disclosure>)}
           </div>
         </div>

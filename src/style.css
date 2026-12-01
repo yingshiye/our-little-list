@@ -822,7 +822,7 @@ body:has(.trip-dialog[open]) { overflow: hidden; }
   white-space: nowrap;
 }
 .trip-day-pills label > span > span + span { color: var(--muted); font-size: .75rem; }
-.trip-stay-delete { padding-block-start: 8px; border-block-start: 1px solid var(--border); }
+.trip-entry-delete { padding-block-start: 8px; border-block-start: 1px solid var(--border); }
 .trip-more > div { display: grid; gap: 8px; }
 @media (max-width: 480px) {
   .trips-page { padding: 12px; }

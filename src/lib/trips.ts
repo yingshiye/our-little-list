@@ -52,6 +52,12 @@ export function formatTripDayShort(startDate: string, day: number) {
   return numericDate.format(dateOnTripDay(startDate, day));
 }
 
+// Stored as 24-hour "HH:MM[:SS]"; always shown on a 12-hour clock.
+export function formatTripTime(time: string) {
+  const [hour, minute] = time.split(':').map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'}`;
+}
+
 export function tripCountdown(trip: Trip, today: string) {
   const untilStart = daysBetween(today, trip.start_date);
   if (untilStart > 0) return `In ${untilStart} ${untilStart === 1 ? 'day' : 'days'}`;

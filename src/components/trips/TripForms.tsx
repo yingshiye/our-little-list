@@ -156,8 +156,8 @@ export function TripEntryForm({ trip, userId, entry, day = null, stay = false, o
         </Disclosure>
       </fieldset>
       <TripFormActions {...action} onClose={onClose} />
-      {entry?.is_stay && onDeleted && <div className="trip-stay-delete">
-        <ConfirmDelete label="stay" busy={action.busy} onDelete={() => void action.run(async () => {
+      {entry && onDeleted && <div className="trip-entry-delete">
+        <ConfirmDelete label={isStay ? 'stay' : 'entry'} busy={action.busy} onDelete={() => void action.run(async () => {
           await deleteTripEntry(entry.trip_id, entry.id);
           onDeleted(entry);
         })} />
