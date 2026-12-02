@@ -900,8 +900,24 @@ body:has(.trip-dialog[open]) { overflow: hidden; }
 .trip-quick-add:has(select) { grid-template-columns: minmax(0, 1fr) minmax(85px, auto) auto; }
 .trip-quick-add :is(input, select, button) { padding-inline-start: 8px; }
 .trip-quick-add select { max-width: 112px; text-overflow: ellipsis; }
+/* Sort sits to the right of Add: To-do on every screen, Packing only on iPad (phones keep its own row). */
+.trip-checklist { grid-template-columns: minmax(0, 1fr) auto; align-content: start; column-gap: 4px; }
+.trip-checklist > * { grid-column: 1 / -1; min-width: 0; }
 .trip-sort { display: flex; align-items: center; justify-self: end; gap: 6px; color: var(--muted); }
 .trip-sort select { width: 104px; }
+.trip-checklist:not(.trip-packing):has(> .trip-sort) > .trip-quick-add { grid-column: 1; }
+.trip-checklist:not(.trip-packing) > .trip-sort { grid-area: 1 / 2; align-self: start; }
+/* Phones drop the visible "Sort" word beside Add to leave room for typing. */
+@media (max-width: 743px), (max-height: 599px) {
+  .trip-checklist:not(.trip-packing) > .trip-sort { font-size: 0; }
+  .trip-checklist:not(.trip-packing) > .trip-sort select { width: 88px; padding-inline-start: 8px; font-size: 1rem; }
+}
+/* iPad: wider list. Same breakpoint as the sidebar. */
+@media (min-width: 744px) and (min-height: 600px) {
+  .trip-checklist:is(*, .trip-packing) { max-width: 580px; column-gap: 8px; }
+  .trip-packing:has(> .trip-sort) > .trip-quick-add { grid-column: 1; }
+  .trip-packing > .trip-sort { grid-area: 1 / 2; align-self: start; }
+}
 .trip-list-rows { padding: 0; margin: 0; list-style: none; }
 .trip-list-rows li, .trip-packing-table tbody tr { border-block-end: 1px solid var(--border); }
 .trip-todo-row, .trip-failed-add { display: flex; gap: 4px; align-items: center; }

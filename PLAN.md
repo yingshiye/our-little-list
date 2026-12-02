@@ -31,7 +31,7 @@
 | 13 | Trips 第二步：To-do、Packing、花费（预算条、记一笔） | specs/12-trips-step2.md | 12-02 | 371 测试通过；本地假后端走查通过；0004 迁移已执行，核对一致、权限检查 PASS；iPad 模拟器、真机待验证 |
 | 14 | 旅行页大标签（Plan / To-do / Packing）和 iPad 左侧栏 | specs/13-ipad-sidebar.md | 12-02 | 386 测试通过；本地假后端各宽度走查通过；手机不多折叠；已提交推送（4c086bd）；用户部署后确认可以 |
 | 15 | Packing「谁带」可修改，打勾保留 | specs/14-packing-bringers.md | 12-02 | 391 测试通过、build 通过；本地假后端 375px 走查；0005 迁移已执行，核对一致、权限检查 PASS；已提交推送（dbe109f），线上构建与本地一致；用户真机确认勾还在；teach-back 完成 |
-| 16 | To-do 和 Packing 排序（没勾完在上；添加顺序 / 名字 / 谁） | specs/15-list-sorting.md | 12-02 | 396 测试通过、build 通过；本地假后端 375px 走查；未提交、真机待验证 |
+| 16 | To-do 和 Packing 排序（没勾完在上；添加顺序 / 名字 / 谁） | specs/15-list-sorting.md | 12-02 | 396 测试通过、build 通过；本地假后端 375px 走查；已提交推送（46f8721），线上构建与本地一致；真机和 teach-back 待做 |
 
 顺序依据：1、2 是地基；3、4 是核心体验；5 如果来不及，可以推到黑五后。
 
