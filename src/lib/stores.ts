@@ -7,11 +7,11 @@ const stores: [string[], string, Currency][] = [
 export function extractShare(text: string) {
   const standalone = safeUrl(text);
   if (standalone) return { url: standalone, name: '' };
-  const match = /https?:\/\/[^\s<>"'【】]+/i.exec(text);
-  // Real Taobao/Tmall shares put the product name in 「…」 AFTER the link; prefer it. Otherwise use the text before the link, minus a bare platform label.
-  const quoted = /[「『]([^」』]+)[」』]/.exec(text)?.[1]?.replace(/\s+/g, ' ').trim();
-  const before = match ? text.slice(0, match.index).replace(/【(淘宝|天猫|京东|拼多多)】/g, ' ').replace(/[【】]/g, ' ').replace(/\s+/g, ' ').trim() : '';
-  const url = match && safeUrl(match[0].replace(/[，。；！、）)\],;!?]+$/u, ''));
+  const match = /https?:\/\/[^\s<>"'\u3010\u3011]+/i.exec(text);
+  // Real Taobao/Tmall shares put the product name in CJK corner brackets AFTER the link; prefer it. Otherwise use the text before the link, minus a bare platform label (the escapes below spell Taobao, Tmall, JD and Pinduoduo, plus CJK brackets and punctuation).
+  const quoted = /[\u300c\u300e]([^\u300d\u300f]+)[\u300d\u300f]/.exec(text)?.[1]?.replace(/\s+/g, ' ').trim();
+  const before = match ? text.slice(0, match.index).replace(/\u3010(\u6dd8\u5b9d|\u5929\u732b|\u4eac\u4e1c|\u62fc\u591a\u591a)\u3011/g, ' ').replace(/[\u3010\u3011]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  const url = match && safeUrl(match[0].replace(/[\uff0c\u3002\uff1b\uff01\u3001\uff09)\],;!?]+$/u, ''));
   return { url: url || '', name: url ? quoted || before : '' };
 }
 function httpUrl(value: string | null) {

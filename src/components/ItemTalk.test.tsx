@@ -347,9 +347,9 @@ it('shows remaining characters after 450 and clears a draft when it is sent', as
   render();
   await flush();
   expect(markup()).toContain('No notes yet. Say hi.');
-  textarea().onChange({ target: { value: '字'.repeat(450) } });
+  textarea().onChange({ target: { value: '\u5b57'.repeat(450) } });
   expect(markup()).not.toContain('50 left');
-  textarea().onChange({ target: { value: '字'.repeat(451) } });
+  textarea().onChange({ target: { value: '\u5b57'.repeat(451) } });
   expect(markup()).toContain('49 left');
   send();
   await flush();
@@ -362,7 +362,7 @@ it('shows remaining characters after 450 and clears a draft when it is sent', as
 it('ignores submit attempts for whitespace-only and over-limit drafts', async () => {
   render();
   await flush();
-  for (const draft of ['', ' \n ', '字'.repeat(501)]) {
+  for (const draft of ['', ' \n ', '\u5b57'.repeat(501)]) {
     textarea().onChange({ target: { value: draft } });
     expect(button('Send').disabled).toBe(true);
     send();

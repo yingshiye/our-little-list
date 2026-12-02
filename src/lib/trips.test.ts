@@ -22,7 +22,7 @@ describe('Apple Maps', () => {
       .toBe('https://maps.apple.com/directions?destination=37.7749%2C-122.4194&mode=driving');
   });
   it('encodes Chinese text, special characters, and coordinates and preserves waypoint order', () => {
-    const stops = ['西湖 #1? & Café', '37.7749,-122.4194', 'Pier 2 + Market / Gate'];
+    const stops = ['\u897f\u6e56 #1? & Café', '37.7749,-122.4194', 'Pier 2 + Market / Gate'];
     const link = appleDirections(stops)!;
     const url = new URL(link);
     expect(url.origin + url.pathname).toBe('https://maps.apple.com/directions');

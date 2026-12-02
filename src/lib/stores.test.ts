@@ -18,13 +18,13 @@ it('uses the hostname and USD for unknown and imitation domains', () => {
   expect(detectStore('https://taobao.com.evil.com')).toEqual({ store: 'taobao.com.evil.com', currency: 'USD' });
 });
 it('extracts the first URL from Taobao share text and uses the quoted product name', () => {
-  expect(extractShare('【淘宝】限时满300减50 小熊睡衣 https://m.tb.cn/h.Tabc123?tk=AbCd CZ001 「小熊纯棉睡衣」 点击链接直接打开 https://example.com')).toEqual({ url: 'https://m.tb.cn/h.Tabc123?tk=AbCd', name: '小熊纯棉睡衣' });
+  expect(extractShare('\u3010\u6dd8\u5b9d\u3011\u9650\u65f6\u6ee1300\u51cf50 \u5c0f\u718a\u7761\u8863 https://m.tb.cn/h.Tabc123?tk=AbCd CZ001 \u300c\u5c0f\u718a\u7eaf\u68c9\u7761\u8863\u300d \u70b9\u51fb\u94fe\u63a5\u76f4\u63a5\u6253\u5f00 https://example.com')).toEqual({ url: 'https://m.tb.cn/h.Tabc123?tk=AbCd', name: '\u5c0f\u718a\u7eaf\u68c9\u7761\u8863' });
 });
 it('handles the real Taobao share format: label before the link, product name after it', () => {
-  expect(extractShare('【淘宝】https://e.tb.cn/h.abc123?tk=XyZ CZ0001 「Nike 男士运动鞋 Air Max」\n点击链接直接打开 或者 淘宝搜索直接打开')).toEqual({ url: 'https://e.tb.cn/h.abc123?tk=XyZ', name: 'Nike 男士运动鞋 Air Max' });
+  expect(extractShare('\u3010\u6dd8\u5b9d\u3011https://e.tb.cn/h.abc123?tk=XyZ CZ0001 \u300cNike \u7537\u58eb\u8fd0\u52a8\u978b Air Max\u300d\n\u70b9\u51fb\u94fe\u63a5\u76f4\u63a5\u6253\u5f00 \u6216\u8005 \u6dd8\u5b9d\u641c\u7d22\u76f4\u63a5\u6253\u5f00')).toEqual({ url: 'https://e.tb.cn/h.abc123?tk=XyZ', name: 'Nike \u7537\u58eb\u8fd0\u52a8\u978b Air Max' });
 });
-it('does not use a bare platform label as the name', () => { expect(extractShare('【天猫】https://m.tb.cn/h.xyz').name).toBe(''); });
-it('handles punctuation, whitespace, and text without a link', () => { expect(extractShare('  【商品】  好物\n https://a.co/test。')).toEqual({ name: '商品 好物', url: 'https://a.co/test' }); expect(extractShare('no link').url).toBe(''); });
+it('does not use a bare platform label as the name', () => { expect(extractShare('\u3010\u5929\u732b\u3011https://m.tb.cn/h.xyz').name).toBe(''); });
+it('handles punctuation, whitespace, and text without a link', () => { expect(extractShare('  \u3010\u5546\u54c1\u3011  \u597d\u7269\n https://a.co/test\u3002')).toEqual({ name: '\u5546\u54c1 \u597d\u7269', url: 'https://a.co/test' }); expect(extractShare('no link').url).toBe(''); });
 it.each(['javascript:alert(1)', 'ftp://example.com/file', 'https://', 'https:///item', 'bad input', 'example..com/x'])('rejects invalid link %s', value => {
   expect(safeUrl(value)).toBeUndefined();
   expect(extractShare(value).url).toBe('');

@@ -912,7 +912,7 @@ it('ignores Enter during IME composition, including Safari’s key code 229', ()
   const enter = { key: 'Enter', keyCode: 13, nativeEvent: { isComposing: false }, preventDefault: vi.fn() };
   view();
   input().onCompositionStart!({} as never);
-  input().onChange!({ target: { value: '雨衣' } } as never);
+  input().onChange!({ target: { value: 'Raincoat' } } as never);
   view();
   input().onKeyDown!(enter as never);
   submit();
@@ -924,7 +924,7 @@ it('ignores Enter during IME composition, including Safari’s key code 229', ()
   expect(enter.preventDefault).not.toHaveBeenCalled();
   input().onKeyDown!(enter as never);
   submit();
-  expect(add).toHaveBeenCalledExactlyOnceWith('雨衣', []);
+  expect(add).toHaveBeenCalledExactlyOnceWith('Raincoat', []);
 });
 
 it.each([

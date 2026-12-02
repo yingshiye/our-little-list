@@ -29,7 +29,7 @@ const trip: Trip = {
 };
 const row: TripEntry = {
   id: 'entry', trip_id: 'trip', title: 'Cabin', day_number: 3, end_day_number: 5, time: null,
-  address: '中文地址', notes: 'Door code', cost_usd: null, is_stay: true, link: 'javascript:alert(1)',
+  address: '12 Harbor Road', notes: 'Door code', cost_usd: null, is_stay: true, link: 'javascript:alert(1)',
   created_at: '2026-11-30T12:00:00Z', updated_at: '2026-11-30T12:00:00Z', created_by: 'a',
 };
 const actions = { onAdd: vi.fn(), onEdit: vi.fn() };
@@ -72,7 +72,7 @@ describe('Trip UI', () => {
     expect(markup).toContain('aria-label="Stays"');
     expect(markup).toContain('Day 3 → 5');
     expect(markup).not.toContain('<h2>Stay</h2>');
-    expect(markup).toContain('中文地址');
+    expect(markup).toContain('12 Harbor Road');
     expect(markup).toContain('Door code');
     expect(markup).toContain('Directions');
     expect(markup).not.toContain('<details');

@@ -188,7 +188,7 @@ it('extracts a pasted share URL and fills in the store and currency', async () =
   expect(input.props).toMatchObject({ autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false, inputMode: 'url' });
   const preventDefault = vi.fn();
   (input.props.onPaste as (event: unknown) => void)({
-    clipboardData: { getData: () => '【淘宝】限时优惠\nhttps://m.tb.cn/h.abc\n点击链接直接打开' },
+    clipboardData: { getData: () => '\u3010\u6dd8\u5b9d\u3011\u9650\u65f6\u4f18\u60e0\nhttps://m.tb.cn/h.abc\n\u70b9\u51fb\u94fe\u63a5\u76f4\u63a5\u6253\u5f00' },
     preventDefault,
   });
   expect(preventDefault).toHaveBeenCalledOnce();

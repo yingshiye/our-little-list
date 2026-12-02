@@ -17,7 +17,7 @@ const packing = (id: string, name: string, checks: TripPackingItem['checks'], cr
 
 it('sorts to-dos within each completion group by added order, pinyin and case-insensitive names, or assignee', () => {
   const rows = [
-    todo('5', 'ALPHA', 'b', false, later), todo('4', '包', null), todo('3', '雨衣', 'a'),
+    todo('5', 'ALPHA', 'b', false, later), todo('4', '\u5305', null), todo('3', '\u96e8\u8863', 'a'),
     todo('2', 'alpha', 'a'), todo('1', 'Zulu', null, true), todo('0', 'beta', 'b', true),
   ];
   expect(sortTripTodos(rows, 'added', 'a').map(row => row.id)).toEqual(['2', '3', '4', '5', '0', '1']);
@@ -31,11 +31,11 @@ it('sorts packing within each completion group and counts only visible boxes for
   const partner = { member_id: 'b', checked: false };
   const rows = [
     packing('6', 'ALPHA', [partner], later),
-    packing('5', '包', [mine]),
-    packing('4', '雨衣', [{ ...mine, checked: true }, partner]),
+    packing('5', '\u5305', [mine]),
+    packing('4', '\u96e8\u8863', [{ ...mine, checked: true }, partner]),
     packing('3', 'alpha', [mine, { ...partner, checked: true, bringing: false }]),
     packing('2', 'beta', [{ ...partner, checked: true }]),
-    packing('1', '帽子', [{ ...mine, checked: true }, { ...partner, bringing: false }]),
+    packing('1', '\u5e3d\u5b50', [{ ...mine, checked: true }, { ...partner, bringing: false }]),
     packing('0', 'Zulu', [{ ...mine, checked: true }, { ...partner, checked: true }]),
   ];
   expect(sortTripPacking(rows, 'added', 'a').map(row => row.id)).toEqual(['3', '4', '5', '6', '0', '1', '2']);

@@ -71,13 +71,13 @@ it('loads both tables in ascending, deterministic pages until each is exhausted'
 describe('comment writes', () => {
   it.each([
     [' \n\t ', 'Say something first.'],
-    ['字'.repeat(501), 'Keep it under 500 characters.'],
+    ['\u5b57'.repeat(501), 'Keep it under 500 characters.'],
   ])('rejects invalid content locally with %j', async (body, message) => {
     await expect(addComment('lamp', 'alex', body)).rejects.toThrow(message);
     expect(from).not.toHaveBeenCalled();
   });
 
-  it.each([['中'.repeat(500)], [' Pair\n with 🧥 '.trim()], ['🔥'.repeat(500)]])(
+  it.each([['\u4e2d'.repeat(500)], [' Pair\n with 🧥 '.trim()], ['🔥'.repeat(500)]])(
     'sends the trimmed body when it is within the limit', async body => {
       const saved = { ...note, body };
       const insert = query({ data: saved, error: null });

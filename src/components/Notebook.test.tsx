@@ -272,7 +272,7 @@ it('infers the store and currency from pasted share text and keeps its link visi
   const paste = (value: string) => (link()!.onChange as (event: unknown) => void)({ target: { value } });
 
   expect(currency()).toBe('USD');
-  paste('【淘宝】限时优惠 https://m.tb.cn/h.abc 点击链接直接打开');
+  paste('\u3010\u6dd8\u5b9d\u3011\u9650\u65f6\u4f18\u60e0 https://m.tb.cn/h.abc \u70b9\u51fb\u94fe\u63a5\u76f4\u63a5\u6253\u5f00');
   expect(store().value).toBe('Taobao');
   expect(currency()).toBe('CNY');
 

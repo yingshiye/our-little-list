@@ -15,8 +15,8 @@ const names = (rows: ReturnType<typeof row>[]) => rows.map(({ item }) => item.na
 
 describe('sortItems', () => {
   it('sorts mixed names by pinyin, alphabet and numeric value', () => {
-    const rows = ['苹果', 'Banana', '香蕉', 'apple', 'Item 10', 'Item 2'].map(name => row(name));
-    expect(names(sortItems(rows, 'name', 'asc'))).toEqual(['苹果', '香蕉', 'apple', 'Banana', 'Item 2', 'Item 10']);
+    const rows = ['\u82f9\u679c', 'Banana', '\u9999\u8549', 'apple', 'Item 10', 'Item 2'].map(name => row(name));
+    expect(names(sortItems(rows, 'name', 'asc'))).toEqual(['\u82f9\u679c', '\u9999\u8549', 'apple', 'Banana', 'Item 2', 'Item 10']);
   });
 
   const prices = [

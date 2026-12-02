@@ -240,7 +240,7 @@ it('shares the same chosen-price text across views and sorts by USD cost includi
 
 it('shows only the latest note by somebody else, with a 40-character preview and nonzero reaction totals', () => {
   const note = { id: 'old', item_id: item.id, author_id: owners.partner.user_id, created_at: date, body: 'Previous note' };
-  const newest = { ...note, id: 'new', created_at: '2026-11-22T12:00:00Z', body: `${'字'.repeat(39)}more text` };
+  const newest = { ...note, id: 'new', created_at: '2026-11-22T12:00:00Z', body: `${'\u5b57'.repeat(39)}more text` };
   const social = {
     comments: [
       newest, note,
@@ -255,7 +255,7 @@ it('shows only the latest note by somebody else, with a 40-character preview and
     const cards = html(render({ social, people: owners, owners: pageOwners }));
     expect(cards.match(/class="card-note"/g)).toHaveLength(1);
     expect(cards).toMatch(/class="card-note".*?cat avatar/);
-    expect(cards).toContain(`${'字'.repeat(39)}…`);
+    expect(cards).toContain(`${'\u5b57'.repeat(39)}…`);
     for (const hidden of ['more text', 'Previous note', 'My newer note', '😐', '👎']) expect(cards).not.toContain(hidden);
     expect(cards).toContain('❤️ 1');
     expect(cards).toContain('🔥 1');
