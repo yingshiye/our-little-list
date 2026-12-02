@@ -62,8 +62,8 @@ export function TripStays({ trip, entries, today, onAdd, onEdit }: EditEntry & {
   </section>;
 }
 
-// Which days fit is decided when the page opens, then again only if the number of days, today or the
-// screen width changes. Re-measuring on content changes made other days close while reading an entry.
+// Refit when the trip dates, screen width or sidebar layout change. Content changes should
+// leave other days alone while someone is reading an entry.
 function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCount: number, first: number, visible: boolean) {
   const [expanded, setExpanded] = useState([0]);
   useLayoutEffect(() => {
@@ -71,6 +71,9 @@ function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCo
     if (!list || !visible) return;
     let active = true;
     let width = window.innerWidth;
+    // Keep this in sync with the sidebar breakpoint in style.css.
+    const sidebar = window.matchMedia('(min-width: 744px) and (min-height: 600px)');
+    let wide = sidebar.matches;
     function measure() {
       if (!list) return;
       const sections = [...list.querySelectorAll<HTMLElement>('[data-trip-day]')];
@@ -84,10 +87,11 @@ function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCo
       const top = list.getBoundingClientRect().top + window.scrollY;
       setExpanded(expandedDays(heights, window.innerHeight - top, first));
     }
-    // Safari also fires resize when its toolbar shows or hides; only a width change (rotation) counts.
+    // Safari also fires resize when its toolbar shows or hides.
     function resized() {
-      if (window.innerWidth === width) return;
+      if (window.innerWidth === width && sidebar.matches === wide) return;
       width = window.innerWidth;
+      wide = sidebar.matches;
       measure();
     }
     measure();

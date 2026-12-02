@@ -10,19 +10,31 @@ vi.mock('react-router-dom', async importOriginal => ({
     <output data-target={JSON.stringify(to)} data-replace={replace} data-state={JSON.stringify(state)} />,
 }));
 
-function render(pathname: string, search = '', hash = '') {
+function render(pathname: string, search = '', hash = '', auth: Partial<typeof initialAuth> = {}) {
   const profile = { user_id: 'a', display_name: 'Alex', animal: 'cat' as const, color: '#99B7D2', created_at: '' };
   return renderToStaticMarkup(<MemoryRouter initialEntries={[{ pathname, search, hash, state: { from: { pathname: '/partner' } } }]}>
     <AuthContext.Provider value={{
-      state: { ...initialAuth, loading: false, userId: 'a', member: true, profile }, retry: vi.fn(), setProfile: vi.fn(),
+      state: { ...initialAuth, loading: false, userId: 'a', member: true, profile, ...auth }, retry: vi.fn(), setProfile: vi.fn(),
     }}><AccountGuard /></AuthContext.Provider>
   </MemoryRouter>);
 }
 
 it('shows Shopping and Trips on the signed-in home', () => {
   const markup = render('/');
-  expect(markup).toMatch(/href="\/shopping"[^>]*>Shopping<\/a>/);
-  expect(markup).toMatch(/href="\/trips"[^>]*>Trips<\/a>/);
+  const choice = markup.match(/<nav[^>]*aria-label="Choose a space"[^>]*>.*?<\/nav>/)?.[0];
+  expect(choice).toMatch(/href="\/shopping"[^>]*>Shopping<\/a>/);
+  expect(choice).toMatch(/href="\/trips"[^>]*>Trips<\/a>/);
+});
+
+it.each([
+  { auth: { userId: null, member: false, profile: null }, heading: 'Welcome back' },
+  { auth: { member: false }, heading: 'This account isn&#x27;t on the list' },
+  { auth: { loading: true }, heading: 'Opening your notebook' },
+  { auth: { error: 'Failed' }, heading: 'Could not open your notebook' },
+])('omits the section sidebar when showing $heading', ({ auth, heading }) => {
+  const markup = render('/trips/example', '', '', auth);
+  expect(markup).toContain(heading);
+  expect(markup).not.toContain('aria-label="Sections"');
 });
 
 it.each(['/partner', '/together', '/settings', '/activities/new', '/items/old-id'])('redirects old address %s and preserves search, hash, and state', path => {

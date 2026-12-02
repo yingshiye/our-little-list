@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LayoutGroup, motion } from 'motion/react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useOfflineTrips } from '../context/OfflineTripsContext';
@@ -7,10 +8,10 @@ import { emptyTripLists, setPackingCheck, tripCosts, upsertTripRow, type TripLis
 import { countTripItems, deleteTrip, loadTrip, type TripData } from '../lib/trips-api';
 import { formatTripDates, localDate, tripCountdown } from '../lib/trips';
 import type { Trip, TripEntry } from '../lib/types';
+import { layout } from '../motion';
 import { Disclosure } from './Disclosure';
 import { FocusError, useFeedback } from './Feedback';
 import { RouteScroll } from './RouteScroll';
-import { Segments } from './Segments';
 import { TripDialog, TripEntryForm, TripForm, useTripWrite } from './trips/TripForms';
 import { TripStays, TripTimeline } from './trips/TripItinerary';
 import { TripBudget, TripCosts, TripListEditor, TripPacking, TripTodos, type ListEditor } from './trips/TripLists';
@@ -109,7 +110,7 @@ export function TripListPage({ userId }: { userId: string }) {
 
   return <main className="paper trips-page">
     <RouteScroll />
-    <Link className="trip-back" to="/">← Home</Link>
+    <Link className="trip-back trip-home" to="/">← Home</Link>
     <header className="trip-heading"><h1>Trips</h1>{!offline && <button className="primary" type="button" disabled={!data} onClick={() => { if (data && canWrite()) setCreating(true); }}>+ New trip</button>}</header>
     {!offline && <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Loading trips…" />}
     {data?.length === 0 && <p>No trips yet.</p>}
@@ -177,6 +178,16 @@ type TripEditor =
   | { type: 'list'; list: ListEditor };
 
 const views = { plan: 'Plan', todos: 'To-do', packing: 'Packing' };
+type TripView = keyof typeof views;
+
+function TripTabs({ view, onChange }: { view: TripView; onChange: (view: TripView) => void }) {
+  return <LayoutGroup><div className="trip-tabs" role="group" aria-label="Trip views">
+    {(Object.keys(views) as TripView[]).map(key => <button key={key} type="button" aria-pressed={view === key} onClick={() => onChange(key)}>
+      <span className="tab-label">{views[key]}</span>
+      {view === key && <motion.span className="tab-underline" layoutId="trip-tab" transition={layout} aria-hidden="true" />}
+    </button>)}
+  </div></LayoutGroup>;
+}
 
 export function TripPage({ id, userId }: { id: string; userId: string }) {
   const load = useCallback(() => loadTrip(id), [id]);
@@ -184,7 +195,7 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
   const { state: { partner } } = useAuth();
   useEffect(refreshOnOpen, [refreshOnOpen]);
   const [editor, setEditor] = useState<TripEditor | null>(null);
-  const [view, setView] = useState<keyof typeof views>('plan');
+  const [view, setView] = useState<TripView>('plan');
   const [costsOpen, setCostsOpen] = useState(false);
   const today = useToday();
   const knownTrip = feed?.trips.find(trip => trip.id === id);
@@ -250,10 +261,9 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
   const savedForOffline = lists && shellReady && saved?.data.some(row => row.trip.id === id && row.lists);
   return <main className="paper trips-page">
     <div className="trip-navigation">
-      <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link><Link className="trip-back" to="/">Home</Link></div>
-      {data && <Segments label="Trip views" choices={views} current={view} onChange={setView} />}
+      <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link><Link className="trip-back trip-home" to="/">Home</Link></div>
       {trip && !offline && <Disclosure className="trip-settings" instant summary={() => <>
-        <span aria-hidden="true">⚙</span><span className="visually-hidden">Trip settings</span>
+        <span aria-hidden="true">Edit</span><span className="visually-hidden">Trip settings</span>
       </>}>
         <div className="menu">
           <button type="button" onClick={() => { if (canWrite()) setEditor({ type: 'trip', trip }); }}>Edit trip</button>
@@ -261,6 +271,7 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
         </div>
       </Disclosure>}
     </div>
+    {data && <TripTabs view={view} onChange={setView} />}
     {!offline && <ReadStatus ready={data !== undefined} error={history.error || error} retry={history.error ? history.reload : reload} loading="Loading trip…" />}
     {!offline && data === null && <p>Trip not found. It may have been deleted.</p>}
     {data !== undefined && <RouteScroll />}

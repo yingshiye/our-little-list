@@ -13,7 +13,7 @@ import { readCachedAccount, readCachedTrips, saveCachedAccount, saveCachedTrips 
 import { offlineFallbackDelay } from './lib/offline-network';
 import { emptyTripLists, setPackingCheck, upsertTripRow, type TripLists } from './lib/trip-lists';
 import type { Profile, Trip, TripEntry, TripPackingItem } from './lib/types';
-import { Notebook } from './components/Notebook';
+import * as notebook from './components/Notebook';
 import { ConfirmDelete } from './components/ShoppingForms';
 import { AuthContext, AuthProvider, initialAuth } from './context/AuthContext';
 import type { NotebookData } from './lib/shopping';
@@ -134,19 +134,26 @@ function authView(pathname = '/') {
 }
 function notebookView(pathname = '/shopping/partner') {
   let tree: ReactNode;
-  function NotebookProbe() {
-    tree = renderWithHooks(Notebook);
+  const realNotebook = notebook.Notebook;
+  const probe = vi.spyOn(notebook, 'Notebook').mockImplementation(() => {
+    tree = renderWithHooks(realNotebook);
     return tree;
+  });
+  try {
+    const html = renderToStaticMarkup(<MemoryRouter initialEntries={[pathname]}><AuthContext.Provider value={{
+      state: signedInAuth, retry: vi.fn(), setProfile: vi.fn(),
+    }}><AccountGuard /></AuthContext.Provider></MemoryRouter>);
+    return { html, tree };
+  } finally {
+    probe.mockRestore();
   }
-  const html = renderToStaticMarkup(<MemoryRouter initialEntries={[pathname]}><AuthContext.Provider value={{
-    state: {
-      ...initialAuth, loading: false, member: true, userId: 'a',
-      profile: { user_id: 'a', display_name: 'Alex', animal: 'bunny', color: '#E9A6AF', created_at: '' },
-    },
-    retry: vi.fn(),
-    setProfile: vi.fn(),
-  }}><Routes><Route path="/shopping/*" element={<NotebookProbe />} /></Routes></AuthContext.Provider></MemoryRouter>);
-  return { html, tree };
+}
+function expectSectionSidebar(html: string, section: 'Shopping' | 'Trips') {
+  const sidebars = html.match(/<nav class="section-sidebar".*?<\/nav>/g);
+  expect(sidebars).toHaveLength(1);
+  expect(sidebars?.[0]).toMatch(new RegExp(`<a aria-current="page" class="active" href="/${section.toLowerCase()}"[^>]*>${section}</a>`));
+  expect(sidebars?.[0].match(/aria-current="page"/g)).toHaveLength(1);
+  expect(html.match(/aria-label="our little list home"/g)).toHaveLength(1);
 }
 function button(tree: ReactNode, label: string): { onClick: () => void } | undefined {
   for (const child of Children.toArray(tree)) {
@@ -356,6 +363,7 @@ it.each(['/shopping/partner', '/shopping/items/missing'])('shows a busy skeleton
   const failed = notebookView(pathname);
   expect(failed.html).toContain('Could not load your wishes.');
   expect(failed.html).not.toContain('aria-busy="true"');
+  expectSectionSidebar(failed.html, 'Shopping');
   button(failed.tree, 'Try again')!.onClick();
   expect(notebookView(pathname).html).toContain('aria-busy="true"');
   await flush();
@@ -379,11 +387,27 @@ it('shows the detail skeleton while the route code loads and then displays the w
   const pending = notebookView(route).html;
   expect(pending).toContain('Loading wish details…');
   expect(pending).toContain('aria-busy="true"');
+  expectSectionSidebar(pending, 'Shopping');
   await import('./components/ItemDetail');
   await flush();
   const loaded = notebookView(route).html;
   expect(loaded).toContain('Desk lamp');
   expect(loaded).not.toContain('Loading wish details…');
+});
+
+it.each([
+  ['/shopping/items/missing', 'Item not found.'],
+  ['/shopping/unknown', 'Page not found.'],
+])('keeps the Shopping sidebar on %s', async (pathname, message) => {
+  mocks.loadNotebook.mockResolvedValue({
+    ...emptyNotebook,
+    lists: [{ id: 'list', name: 'Activity', created_by: 'a', created_at: '', fx_cny_per_usd: 7, default_tax_rate: 8 }],
+  });
+  notebookView(pathname);
+  await flush();
+  const { html } = notebookView(pathname);
+  expect(html).toContain(message);
+  expectSectionSidebar(html, 'Shopping');
 });
 
 const alex: Profile = { user_id: 'a', display_name: 'Alex', animal: 'bunny', color: '#E9A6AF', created_at: '2026-12-15T08:30:00Z' };
@@ -547,13 +571,67 @@ function tripsView(pathname = '/', content?: ReactNode) {
     <Route path="/" element={<p>Home</p>} />
     <Route path="/trips/:id" element={<TripRoute userId="a" />} />
   </Routes>;
-  const state = tripsViewAuth;
+  const state = signedInAuth;
   function Probe() { return renderWithHooks(() => OfflineTripsProvider({ userId: 'a', children }), tripScope); }
   return renderToStaticMarkup(<MemoryRouter initialEntries={[pathname]}><AuthContext.Provider value={{ state, retry: vi.fn(), setProfile: vi.fn() }}>
     <Probe />
   </AuthContext.Provider></MemoryRouter>);
 }
-const tripsViewAuth = { ...initialAuth, loading: false, member: true, userId: 'a', profile: alex, partner: bob };
+const signedInAuth = { ...initialAuth, loading: false, member: true, userId: 'a', profile: alex, partner: bob };
+
+it.each(['/shopping/partner', '/shopping/together', '/shopping/settings'])('highlights Shopping on %s while loading and after data arrives', async pathname => {
+  mocks.loadNotebook.mockResolvedValue(emptyNotebook);
+  const pending = notebookView(pathname).html;
+  expect(pending).toContain('Loading wishes…');
+  expectSectionSidebar(pending, 'Shopping');
+  await flush();
+  const loaded = notebookView(pathname).html;
+  expect(loaded).not.toContain('Loading wishes…');
+  expectSectionSidebar(loaded, 'Shopping');
+});
+
+it.each([
+  ['/trips', 'Loading trips…', 'No trips yet.'],
+  [destination, 'Loading trip…', 'Trip not found.'],
+  ['/trips', 'Loading trips…', 'Trip read failed.'],
+  [destination, 'Loading trip…', 'Trip read failed.'],
+])('keeps the Trips sidebar on %s from %s to %s', async (pathname, loading, result) => {
+  offlineStorage();
+  signedIn();
+  if (result === 'Trip read failed.') mocks.listTrips.mockRejectedValue(new Error(result));
+  else mocks.listTrips.mockResolvedValue({ data: [], error: null });
+  const realProvider = offlineTrips.OfflineTripsProvider;
+  const provider = vi.spyOn(offlineTrips, 'OfflineTripsProvider').mockImplementation(props =>
+    renderWithHooks(() => realProvider(props), tripScope));
+  try {
+    authView(pathname);
+    await flush();
+    const pending = authView(pathname).html;
+    expect(pending).toContain(loading);
+    expectSectionSidebar(pending, 'Trips');
+    await flush();
+    const settled = authView(pathname).html;
+    expect(settled).toContain(result);
+    expect(settled).not.toContain(loading);
+    expectSectionSidebar(settled, 'Trips');
+  } finally {
+    provider.mockRestore();
+  }
+});
+
+it('highlights Trips on a trip detail and keeps Shopping available offline', () => {
+  offlineStorage();
+  seedOffline();
+  mocks.storedSessionUserId.mockReturnValue('a');
+  vi.stubGlobal('navigator', { onLine: false });
+  authView(destination);
+  const sidebar = authView(destination).html.match(/<nav class="section-sidebar".*?<\/nav>/)?.[0];
+  expect(sidebar).toMatch(/<a aria-current="page" class="active" href="\/trips"[^>]*>Trips<\/a>/);
+  expect(sidebar).toMatch(/<a class="" href="\/shopping"[^>]*>Shopping<\/a>/);
+  const shopping = authView('/shopping').html;
+  expect(shopping).toMatch(/<a aria-current="page" class="active" href="\/shopping"[^>]*>Shopping<\/a>/);
+  expect(shopping).toContain('Shopping is unavailable offline.');
+});
 
 it('prefetches all unfinished trips with their lists from home, then replaces a slow cached read', async () => {
   offlineStorage();

@@ -1,8 +1,27 @@
+import { isValidElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Trip, TripEntry } from '../../lib/types';
 import { TripEntryForm } from './TripForms';
 import { TripStays, TripTimeline } from './TripItinerary';
+
+const timelineHooks = vi.hoisted(() => ({
+  layoutEffect: undefined as undefined | ((effect: () => void | (() => void)) => void),
+}));
+vi.mock('react', async importOriginal => {
+  const react = await importOriginal<typeof import('react')>();
+  return {
+    ...react,
+    useLayoutEffect(effect: () => void | (() => void), deps: readonly unknown[]) {
+      if (timelineHooks.layoutEffect) timelineHooks.layoutEffect(effect);
+      else react.useLayoutEffect(effect, deps);
+    },
+  };
+});
+afterEach(() => {
+  timelineHooks.layoutEffect = undefined;
+  vi.unstubAllGlobals();
+});
 
 const trip: Trip = {
   id: 'trip', name: 'Coast', start_date: '2026-12-01', end_date: '2026-12-07',
@@ -79,6 +98,44 @@ describe('Trip UI', () => {
     expect(markup).toContain('Other stays');
     expect(markup).toContain('class="trip-add-stay"');
     expect(markup).toContain('>Open link</a>');
+  });
+  it('remeasures days on width changes and when height crosses the sidebar breakpoint', () => {
+    const sidebar = { matches: false };
+    const viewport = Object.assign(new EventTarget(), {
+      innerWidth: 834, innerHeight: 580, scrollY: 0, matchMedia: vi.fn(() => sidebar),
+    });
+    vi.stubGlobal('window', viewport);
+    vi.stubGlobal('document', {});
+    vi.stubGlobal('getComputedStyle', () => ({ rowGap: '8px' }));
+    const getBoundingClientRect = vi.fn(() => ({ top: 240 }));
+    const list = {
+      getBoundingClientRect,
+      querySelectorAll: () => Array.from({ length: 4 }, () => ({
+        querySelector: (selector: string) => ({ offsetHeight: selector === '[data-day-header]' ? 44 : 80 }),
+      })),
+    };
+    let measure!: () => void | (() => void);
+    timelineHooks.layoutEffect = effect => { measure = effect; };
+    function Timeline() {
+      const tree = TripTimeline({ trip: { ...trip, end_date: '2026-12-03' }, entries: [], today: '2026-12-01' });
+      if (!isValidElement<{ ref: { current: unknown } }>(tree)) throw new Error('Expected the timeline');
+      tree.props.ref.current = list;
+      return tree;
+    }
+    renderToStaticMarkup(<Timeline />);
+    const cleanup = measure();
+    expect(getBoundingClientRect).toHaveBeenCalledTimes(1);
+    viewport.innerHeight = 595;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(getBoundingClientRect).toHaveBeenCalledTimes(1);
+    viewport.innerHeight = 600;
+    sidebar.matches = true;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(getBoundingClientRect).toHaveBeenCalledTimes(2);
+    viewport.innerWidth = 744;
+    viewport.dispatchEvent(new Event('resize'));
+    expect(getBoundingClientRect).toHaveBeenCalledTimes(3);
+    cleanup?.();
   });
   it('puts delete inside the edit form for stays and entries, not in the timeline', () => {
     const stayEditor = renderToStaticMarkup(<TripEntryForm trip={trip} userId="a" entry={row}
