@@ -6,3 +6,10 @@ dist/
 .DS_Store
 .npm-cache/
 .claude/
+specs/
+CLAUDE.md
+LOG.md
+PLAN.md
+REQUIREMENTS.md
+UX-WALKTHROUGH.md
+INTERVIEW.md

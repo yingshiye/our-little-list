@@ -21,11 +21,5 @@ Database: `supabase/migrations/` (run in order in the Supabase SQL editor); `sup
 ## Deploy
 Push to `main`; Vercel builds automatically. Required env vars on Vercel: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`. The deployed URL must be listed under Supabase → Authentication → URL Configuration.
 
-## Project docs
-- `REQUIREMENTS.md` — the single source of requirements
-- `PLAN.md` — milestones and status
-- `specs/` — task briefs handed to Codex, one per milestone (kept as history)
-- `LOG.md` — notes on the Claude-plans / Codex-implements workflow
-- `UX-WALKTHROUGH.md` — usability walkthrough findings
-- `CLAUDE.md` — collaboration rules
+## Design assets
 - `design/logo/` — logo source (`logo-a-notes.svg` is the one in use) and the iOS icon source
