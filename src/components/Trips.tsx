@@ -1,32 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
 import { useOfflineTrips } from '../context/OfflineTripsContext';
-import { formatUSD } from '../lib/money';
-import { countTripEntries, deleteTrip, loadTrip, type TripData } from '../lib/trips-api';
+import { createTripPackingItem, createTripTodo, loadTripPartner, tickTripPackingItem, tickTripTodo } from '../lib/trip-lists-api';
+import { emptyTripLists, setPackingCheck, tripCosts, upsertTripRow, type TripLists } from '../lib/trip-lists';
+import { countTripItems, deleteTrip, loadTrip, type TripData } from '../lib/trips-api';
 import { formatTripDates, localDate, tripCountdown } from '../lib/trips';
 import type { Trip, TripEntry } from '../lib/types';
 import { Disclosure } from './Disclosure';
 import { FocusError, useFeedback } from './Feedback';
 import { RouteScroll } from './RouteScroll';
+import { Segments } from './Segments';
 import { TripDialog, TripEntryForm, TripForm, useTripWrite } from './trips/TripForms';
 import { TripStays, TripTimeline } from './trips/TripItinerary';
+import { TripBudget, TripCosts, TripListEditor, TripPacking, TripTodos, type ListEditor } from './trips/TripLists';
+
+type ReadUpdate<T> = (previous: T | undefined) => T | undefined;
 
 function useTripRead<T>(load: (() => Promise<T>) | undefined, errorLabel: string) {
   const { reportFailure } = useOfflineTrips();
   const [data, setData] = useState<T>();
   const [error, setError] = useState('');
   const revision = useRef(0);
+  const pendingUpdates = useRef<ReadUpdate<T>[]>(undefined);
   const reload = useCallback(async () => {
     if (!load) return;
     const request = ++revision.current;
+    const updates: ReadUpdate<T>[] = [];
+    pendingUpdates.current = updates;
     setError('');
     try {
       const loaded = await load();
-      if (request === revision.current) setData(loaded);
+      if (request === revision.current) {
+        const merged = updates.reduce<T | undefined>((data, update) => update(data), loaded);
+        setData(() => merged);
+      }
     } catch (failure) {
       if (request === revision.current && !reportFailure(failure)) {
         setError(failure instanceof Error ? `${errorLabel} ${failure.message}` : errorLabel);
       }
+    } finally {
+      if (pendingUpdates.current === updates) pendingUpdates.current = undefined;
     }
   }, [load, errorLabel, reportFailure]);
 
@@ -38,12 +52,17 @@ function useTripRead<T>(load: (() => Promise<T>) | undefined, errorLabel: string
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', whenVisible);
     return () => {
       revision.current++;
+      pendingUpdates.current = undefined;
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', whenVisible);
     };
   }, [reload]);
 
-  function apply(update: (previous: T | undefined) => T | undefined) {
-    revision.current++;
+  function apply(update: ReadUpdate<T>, mergeWithRefresh = false) {
+    if (mergeWithRefresh) pendingUpdates.current?.push(update);
+    else {
+      revision.current++;
+      pendingUpdates.current = undefined;
+    }
     setData(update);
     setError('');
   }
@@ -102,7 +121,7 @@ export function TripListPage({ userId }: { userId: string }) {
       </Link></li>)}
     </ul>}
     {creating && <TripForm userId={userId} onClose={() => setCreating(false)} onSaved={trip => {
-      apply(trip.id, () => ({ trip, entries: [] }));
+      apply(trip.id, () => ({ trip, entries: [], lists: emptyTripLists }));
       setCreating(false);
       navigate(`/trips/${trip.id}`);
     }} />}
@@ -128,14 +147,14 @@ function DeleteTripDialog({ trip, onClose, onDeleted }: {
   trip: Trip; onClose: () => void; onDeleted: () => void;
 }) {
   const { offline, canWrite, action } = useTripWrite();
-  const count = useCallback(() => countTripEntries(trip.id), [trip.id]);
-  const { data, error, reload, apply } = useTripRead(offline ? undefined : count, 'Could not load the entry count.');
+  const count = useCallback(() => countTripItems(trip.id), [trip.id]);
+  const { data, error, reload, apply } = useTripRead(offline ? undefined : count, 'Could not load the item count.');
   const [countChanged, setCountChanged] = useState(false);
   return <DeleteDialog title="Delete trip?"
     message={<>
-      {!offline && <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Counting entries…" />}
-      {countChanged && <p role="status">The entry count changed. Confirm the updated count to continue.</p>}
-      {data !== undefined && <p>Delete {trip.name} and its {data} {data === 1 ? 'entry' : 'entries'}, including any stays? This cannot be undone.</p>}
+      {!offline && <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Counting trip items…" />}
+      {countChanged && <p role="status">The item count changed. Confirm the updated count to continue.</p>}
+      {data !== undefined && <p>Delete {trip.name} and its {data} {data === 1 ? 'item' : 'items'} across the itinerary, stays, lists, and expenses? This cannot be undone.</p>}
     </>}
     action={action} disabled={offline || data === undefined || Boolean(error)} onClose={onClose}
     onDelete={async () => {
@@ -154,67 +173,154 @@ function DeleteTripDialog({ trip, onClose, onDeleted }: {
 
 type TripEditor =
   | { type: 'trip' | 'deleteTrip'; trip: Trip }
-  | { type: 'entry'; trip: Trip; entry?: TripEntry; day?: number | null; stay?: boolean };
+  | { type: 'entry'; trip: Trip; entry?: TripEntry; day?: number | null; stay?: boolean }
+  | { type: 'list'; list: ListEditor };
 
-function TripPage({ id, userId }: { id: string; userId: string }) {
+const views = { plan: 'Plan', todos: 'To-do', packing: 'Packing' };
+
+export function TripPage({ id, userId }: { id: string; userId: string }) {
   const load = useCallback(() => loadTrip(id), [id]);
-  const { feed, offline, error, reload, refreshOnOpen, apply, saved, shellReady } = useOfflineTrips();
+  const { feed, offline, error, reload, refreshOnOpen, apply, saved, shellReady, canWrite } = useOfflineTrips();
+  const { state: { partner } } = useAuth();
   useEffect(refreshOnOpen, [refreshOnOpen]);
   const [editor, setEditor] = useState<TripEditor | null>(null);
+  const [view, setView] = useState<keyof typeof views>('plan');
+  const [costsOpen, setCostsOpen] = useState(false);
   const today = useToday();
   const knownTrip = feed?.trips.find(trip => trip.id === id);
   const detail = feed?.details.find(row => row.trip.id === id);
-  const archived = !detail && knownTrip && knownTrip.end_date < today;
+  const archived = Boolean(knownTrip && knownTrip.end_date < today);
   const history = useTripRead<TripData | null>(archived && !offline ? load : undefined, 'Could not load this trip.');
-  const data = detail ?? (archived || offline ? history.data : feed && !knownTrip ? null : undefined);
+  const data = archived && history.data !== undefined ? history.data
+    : detail ?? (offline ? history.data : feed && !knownTrip ? null : undefined);
+  const findPartner = useCallback(() => loadTripPartner(userId), [userId]);
+  const partnerLookup = useTripRead(!partner && !offline && view !== 'plan' ? findPartner : undefined, 'Could not load your partner.');
+  const people = { me: userId, partner: partner?.user_id ?? partnerLookup.data, partnerName: partner?.display_name || 'Partner' };
   const navigate = useNavigate();
   const notice = useFeedback();
   const close = () => setEditor(null);
 
+  function update(change: (current: TripData) => TripData, refresh = true) {
+    if (!data) return;
+    if (archived) history.apply(current => current === null ? null : change(current ?? data), !refresh);
+    else apply(id, (current = data) => change(current), refresh);
+  }
+
+  function updateLists(change: (lists: TripLists) => TripLists) {
+    update(current => current.lists ? { ...current, lists: change(current.lists) } : current, false);
+  }
+
+  function saveListRow(edit: ListEditor) {
+    updateLists(lists => {
+      if (edit.kind === 'todos') {
+        const current = lists.todos.find(row => row.id === edit.row.id);
+        return { ...lists, todos: upsertTripRow(lists.todos, { ...edit.row, done: current?.done ?? edit.row.done }) };
+      }
+      if (edit.kind === 'packing') {
+        const current = lists.packing.find(row => row.id === edit.row.id);
+        return { ...lists, packing: upsertTripRow(lists.packing, { ...edit.row, checks: current?.checks ?? edit.row.checks }) };
+      }
+      return edit.row ? { ...lists, expenses: upsertTripRow(lists.expenses, edit.row) } : lists;
+    });
+    close();
+  }
+
+  function removeListRow(edit: ListEditor) {
+    updateLists(lists => ({ ...lists, [edit.kind]: lists[edit.kind].filter(row => row.id !== edit.row?.id) }));
+    close();
+  }
+
   function saveEntry(saved: TripEntry) {
-    if (data) apply(id, (current = data) => ({
-      ...current, entries: [...current.entries.filter(entry => entry.id !== saved.id), saved],
-    }));
+    update(current => ({ ...current, entries: upsertTripRow(current.entries, saved) }));
     close();
     notice.show();
   }
 
   function removeEntry(deleted: TripEntry) {
-    if (data) apply(id, (current = data) => ({ ...current, entries: current.entries.filter(entry => entry.id !== deleted.id) }));
+    update(current => ({ ...current, entries: current.entries.filter(entry => entry.id !== deleted.id) }));
     close();
     notice.show(deleted.is_stay ? 'Stay deleted' : 'Entry deleted');
   }
 
   const trip = data?.trip;
-  const onEdit = trip && !offline ? (entry: TripEntry) => setEditor({ type: 'entry', trip, entry }) : undefined;
-  const savedForOffline = shellReady && saved?.data.some(row => row.trip.id === id);
+  const lists = data?.lists;
+  const summary = view === 'plan' && trip && lists ? tripCosts(data.entries, lists.expenses, trip.budget_usd) : undefined;
+  const onEdit = trip && !offline ? (entry: TripEntry) => { if (canWrite()) setEditor({ type: 'entry', trip, entry }); } : undefined;
+  const onAddExpense = !offline ? () => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'expenses' } }); } : undefined;
+  const savedForOffline = lists && shellReady && saved?.data.some(row => row.trip.id === id && row.lists);
   return <main className="paper trips-page">
-    <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link><Link className="trip-back" to="/">Home</Link></div>
+    <div className="trip-navigation">
+      <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link><Link className="trip-back" to="/">Home</Link></div>
+      {data && <Segments label="Trip views" choices={views} current={view} onChange={setView} />}
+      {trip && !offline && <Disclosure className="trip-settings" instant summary={() => <>
+        <span aria-hidden="true">⚙</span><span className="visually-hidden">Trip settings</span>
+      </>}>
+        <div className="menu">
+          <button type="button" onClick={() => { if (canWrite()) setEditor({ type: 'trip', trip }); }}>Edit trip</button>
+          <button className="danger" type="button" onClick={() => { if (canWrite()) setEditor({ type: 'deleteTrip', trip }); }}>Delete trip</button>
+        </div>
+      </Disclosure>}
+    </div>
     {!offline && <ReadStatus ready={data !== undefined} error={history.error || error} retry={history.error ? history.reload : reload} loading="Loading trip…" />}
     {!offline && data === null && <p>Trip not found. It may have been deleted.</p>}
     {data !== undefined && <RouteScroll />}
     {data && trip && <>
       <div className="trip-overview">
         <header className="trip-overview-heading">
-          <h1>{trip.name}</h1>
-          {!offline && <Disclosure className="trip-settings" instant summary={() => 'Trip settings'}>
-            <div className="menu">
-              <button type="button" onClick={() => setEditor({ type: 'trip', trip })}>Edit trip</button>
-              <button className="danger" type="button" onClick={() => setEditor({ type: 'deleteTrip', trip })}>Delete trip</button>
-            </div>
-          </Disclosure>}
+          <div className="trip-title">
+            <h1>{trip.name}</h1>
+            <p className="trip-overview-meta">{formatTripDates(trip)}
+              {!offline && trip.end_date >= today && <> · <span className="trip-offline-ready">{savedForOffline ? '✓ Offline ready' : 'Not saved for offline'}</span></>}
+            </p>
+          </div>
+          {summary && <TripBudget summary={summary} onCosts={() => setCostsOpen(true)} onAdd={onAddExpense} />}
         </header>
-        <p className="trip-overview-meta">{formatTripDates(trip)}{trip.budget_usd !== null && <> · Budget {formatUSD(trip.budget_usd)}</>}
-          {!offline && trip.end_date >= today && <> · <span className="trip-offline-ready">{savedForOffline ? '✓ Offline ready' : 'Not saved for offline'}</span></>}
-        </p>
-        <TripStays trip={trip} entries={data.entries} today={today} onEdit={onEdit}
-          onAdd={offline ? undefined : () => setEditor({ type: 'entry', trip, stay: true })} />
         {notice.feedback}
       </div>
-      <TripTimeline trip={trip} entries={data.entries} today={today} onEdit={onEdit}
-        onAdd={offline ? undefined : day => setEditor({ type: 'entry', trip, day })} />
+      {!lists && (!offline || view !== 'plan') && (offline
+        ? <p>These lists have yet to be saved on this device.</p>
+        : <ReadStatus ready={false} error="Trip lists are unavailable. Apply the trip lists migration and try again."
+          retry={archived ? history.reload : reload} loading="" />)}
+      {view !== 'plan' && partnerLookup.error && <ReadStatus ready={false} error={partnerLookup.error}
+        retry={partnerLookup.reload} loading="" />}
+      <section className="trip-plan" aria-label="Plan" hidden={view !== 'plan'}>
+        <TripStays trip={trip} entries={data.entries} today={today} onEdit={onEdit}
+          onAdd={offline ? undefined : () => { if (canWrite()) setEditor({ type: 'entry', trip, stay: true }); }} />
+        <TripTimeline trip={trip} entries={data.entries} today={today} onEdit={onEdit} active={view === 'plan'}
+          onAdd={offline ? undefined : day => { if (canWrite()) setEditor({ type: 'entry', trip, day }); }} />
+      </section>
+      {lists && <>
+        <section aria-label="To-do" hidden={view !== 'todos'}>
+          <TripTodos rows={lists.todos} people={people} disabled={offline}
+            onAdd={async name => {
+              const saved = await createTripTodo(id, userId, name);
+              updateLists(current => ({ ...current, todos: upsertTripRow(current.todos, saved) }));
+            }}
+            onTick={async (row, done) => {
+              await tickTripTodo(row, done);
+              updateLists(current => ({ ...current, todos: current.todos.map(todo => todo.id === row.id ? { ...todo, done } : todo) }));
+            }}
+            onEdit={row => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'todos', row } }); }} />
+        </section>
+        <section aria-label="Packing" hidden={view !== 'packing'}>
+          <TripPacking rows={lists.packing} people={people} disabled={offline}
+            onAdd={async (name, bringers) => {
+              const saved = await createTripPackingItem(id, name, bringers);
+              updateLists(current => ({ ...current, packing: upsertTripRow(current.packing, saved) }));
+            }}
+            onTick={async (itemId, memberId, checked) => {
+              await tickTripPackingItem(itemId, memberId, checked);
+              updateLists(current => ({ ...current, packing: setPackingCheck(current.packing, itemId, memberId, checked) }));
+            }}
+            onEdit={row => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'packing', row } }); }} />
+        </section>
+      </>}
+      {summary && costsOpen && !editor && <TripCosts summary={summary} onClose={() => setCostsOpen(false)}
+        onAdd={onAddExpense} onEntry={onEdit}
+        onExpense={offline ? undefined : row => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'expenses', row } }); }} />}
     </>}
     {editor?.type === 'trip' && <TripForm trip={editor.trip} userId={userId} onClose={close} onSaved={saved => {
+      if (archived) history.apply(current => current ? { ...current, trip: saved } : current);
       if (data) apply(id, (current = data) => ({ ...current, trip: saved }));
       close();
       notice.show();
@@ -223,6 +329,8 @@ function TripPage({ id, userId }: { id: string; userId: string }) {
       trip={trip ?? editor.trip} entry={editor.entry} day={editor.day} stay={editor.stay} userId={userId}
       onClose={close} onSaved={saveEntry} onDeleted={removeEntry} />}
     {editor?.type === 'deleteTrip' && <DeleteTripDialog trip={editor.trip} onClose={close} onDeleted={() => { apply(id, () => null); navigate('/trips', { replace: true }); }} />}
+    {editor?.type === 'list' && <TripListEditor editor={editor.list} tripId={id} people={people}
+      onClose={close} onSaved={saveListRow} onDeleted={removeListRow} />}
   </main>;
 }
 

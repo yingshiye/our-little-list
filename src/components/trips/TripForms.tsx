@@ -8,12 +8,13 @@ import { FocusError } from '../Feedback';
 import { WritingControl } from '../MotionFeedback';
 import { ConfirmDelete, linkInputProps, useWrite } from '../ShoppingForms';
 
-export function useTripWrite() {
+export function useTripWrite(unsaved = false) {
   const { offline, canWrite, reportFailure } = useOfflineTrips();
   const action = useWrite(error => {
     const failure = reportFailure(error);
     if (failure === 'offline') return 'No connection. Change not saved.';
     if (failure === 'handled') return '';
+    if (unsaved) return error instanceof Error ? `Not saved. ${error.message}` : 'Not saved. Try again.';
   });
   return { action, offline, canWrite };
 }
@@ -37,7 +38,7 @@ export function TripDialog({ title, busy, onClose, children }: {
   </dialog>;
 }
 
-function TripFormActions({ busy, offline, onClose, error }: {
+export function TripFormActions({ busy, offline, onClose, error }: {
   busy: boolean; offline: boolean; onClose: () => void; error: string;
 }) {
   return <>

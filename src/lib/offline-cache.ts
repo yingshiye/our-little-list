@@ -1,5 +1,6 @@
 import { savedTripLink, validateTrip } from './trips';
 import type { TripData } from './trips-api';
+import type { TripLists } from './trip-lists';
 import type { Profile, Trip, TripEntry } from './types';
 
 const prefix = 'couple-lab:offline:';
@@ -58,7 +59,22 @@ function isTripData(value: unknown): value is TripData {
   if (!record(value) || !isTrip(value.trip) || !Array.isArray(value.entries)) return false;
   const { id } = value.trip;
   return value.entries.every(entry => isEntry(entry, id))
-    && new Set(value.entries.map(entry => entry.id)).size === value.entries.length;
+    && new Set(value.entries.map(entry => entry.id)).size === value.entries.length
+    && (value.lists === undefined || isTripLists(value.lists, id));
+}
+
+function isTripLists(value: unknown, tripId: string): value is TripLists {
+  if (!record(value)) return false;
+  function validRows(rows: unknown, fieldsMatch: (row: RecordValue) => boolean) {
+    return Array.isArray(rows) && rows.every(row => record(row) && row.trip_id === tripId && string(row.id)
+      && string(row.name) && string(row.created_by) && timestamp(row.created_at) && fieldsMatch(row))
+      && new Set(rows.map(row => row.id)).size === rows.length;
+  }
+  return validRows(value.todos, row => typeof row.done === 'boolean' && textOrNull(row.assignee_id))
+    && validRows(value.expenses, row => row.amount_usd !== null && amount(row.amount_usd))
+    && validRows(value.packing, row => Array.isArray(row.checks) && row.checks.length >= 1 && row.checks.length <= 2
+      && row.checks.every(box => record(box) && string(box.member_id) && typeof box.checked === 'boolean')
+      && new Set(row.checks.map(box => box.member_id)).size === row.checks.length);
 }
 
 function isTrips(value: unknown): value is TripData[] {

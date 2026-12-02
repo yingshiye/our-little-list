@@ -5,10 +5,13 @@ import { browserOffline, isCredentialError, isNetworkError, offlineFallbackDelay
 import { useOfflineShellReady } from '../lib/offline-shell';
 import { localDate } from '../lib/trips';
 import { loadTripEntries, loadTrips, type TripData } from '../lib/trips-api';
+import { loadTripLists } from '../lib/trip-lists-api';
 import type { Trip } from '../lib/types';
 import { useAuth } from './AuthContext';
 
 type TripFeed = { trips: Trip[]; details: TripData[] };
+type TripChange = (current: TripData | undefined) => TripData | null;
+type PendingRead = { revision: number; changes: Array<{ id: string; change: TripChange }> };
 type OfflineTripState = {
   feed?: TripFeed;
   error: string;
@@ -21,7 +24,7 @@ type OfflineTripAccess = OfflineTripState & {
   refreshOnOpen: () => void;
   canWrite: () => boolean;
   reportFailure: (error: unknown) => 'offline' | 'handled' | undefined;
-  apply: (id: string, change: (current: TripData | undefined) => TripData | null) => void;
+  apply: (id: string, change: TripChange, refresh?: boolean) => void;
 };
 
 const OfflineTripsContext = createContext<OfflineTripAccess>({
@@ -41,6 +44,18 @@ function fromCache(saved: OfflineTrips | null): TripFeed | undefined {
   return saved ? { trips: saved.data.map(row => row.trip), details: saved.data } : undefined;
 }
 
+function changeTrip(feed: TripFeed | undefined, id: string, change: TripChange): TripFeed {
+  const row = change(feed?.details.find(data => data.trip.id === id));
+  const details = feed?.details.filter(data => data.trip.id !== id) ?? [];
+  const trips = feed?.trips.filter(trip => trip.id !== id) ?? [];
+  if (row) {
+    trips.push(row.trip);
+    details.push(row);
+  }
+  trips.sort((a, b) => a.start_date.localeCompare(b.start_date) || a.name.localeCompare(b.name));
+  return { trips, details };
+}
+
 export function OfflineTripsProvider({ userId, children }: { userId: string; children: ReactNode }) {
   const { state: auth, retry, rejectCredentials } = useAuth();
   const inTrips = useMatch('/trips/*') !== null;
@@ -56,6 +71,7 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
   const authOffline = useRef(auth.offline);
   authOffline.current = auth.offline;
   const request = useRef(0);
+  const pendingRead = useRef<PendingRead>(undefined);
   const readOnly = useRef(state.offline);
   const retryTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const epoch = useRef(offlineCacheEpoch());
@@ -65,7 +81,9 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
   const useCache = useCallback(() => {
     const saved = readCachedTrips(userId);
     readOnly.current = true;
-    setState(previous => ({ feed: previous.feed ?? fromCache(saved), offline: true, saved, error: '' }));
+    const next = { feed: latest.current.feed ?? fromCache(saved), offline: true, saved, error: '' };
+    latest.current = next;
+    setState(next);
   }, [userId]);
 
   const reportFailure = useCallback<OfflineTripAccess['reportFailure']>(error => {
@@ -92,6 +110,11 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
     const currentEpoch = offlineCacheEpoch();
     epoch.current = currentEpoch;
     if (auth.offline || browserOffline()) { useCache(); return; }
+    const read: PendingRead = { revision: current, changes: [] };
+    pendingRead.current = read;
+    function clearRead() {
+      if (pendingRead.current === read) pendingRead.current = undefined;
+    }
     const isCurrent = () => current === request.current && currentEpoch === offlineCacheEpoch();
     const timer = setTimeout(() => {
       if (isCurrent() && (latest.current.feed || readCachedTrips(userId))) useCache();
@@ -100,20 +123,34 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
     void loadTrips().then(async trips => {
       if (!isCurrent()) return;
       const today = localDate();
-      const details = await Promise.all(trips.filter(trip => trip.end_date >= today)
-        .map(async trip => ({ trip, entries: await loadTripEntries(trip.id) })));
+      const active = trips.filter(trip => trip.end_date >= today);
+      const [itineraries, lists] = await Promise.all([
+        Promise.all(active.map(async trip => ({ trip, entries: await loadTripEntries(trip.id) }))),
+        loadTripLists(active.map(trip => trip.id)),
+      ]);
       if (!isCurrent()) return;
       if (browserOffline()) { useCache(); return; }
-      const saved = saveCachedTrips(userId, details);
+      let feed: TripFeed = { trips, details: itineraries.map(row => ({ ...row, lists: lists?.get(row.trip.id) })) };
+      // Keep changes from this read and reapply saves that completed after it started.
+      for (const { id, change } of read.changes) {
+        if (feed.details.some(row => row.trip.id === id)) feed = changeTrip(feed, id, change);
+      }
+      const saved = lists ? saveCachedTrips(userId, feed.details) : latest.current.saved;
       readOnly.current = false;
-      setState({ feed: { trips, details }, offline: false, saved, error: '' });
+      const next = { feed, offline: false, saved, error: '' };
+      latest.current = next;
+      setState(next);
     }).catch(error => {
       if (isCurrent() && !reportFailure(error)) {
         setState(previous => ({ ...previous, error: error instanceof Error ? error.message : 'Try again.' }));
       }
-    }).finally(() => clearTimeout(timer));
+    }).finally(() => {
+      clearRead();
+      clearTimeout(timer);
+    });
     return () => {
       request.current++;
+      clearRead();
       clearTimeout(timer);
       clearTimeout(retryTimer.current);
     };
@@ -127,26 +164,21 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
     if (auth.offline) retry();
     else setAttempt(n => n + 1);
   }
-  function apply(id: string, change: (current: TripData | undefined) => TripData | null) {
+  function apply(id: string, change: TripChange, refresh = true) {
     if (epoch.current !== offlineCacheEpoch()) return;
-    request.current++;
-    const feed = latest.current.feed;
-    const row = change(feed?.details.find(data => data.trip.id === id));
-    const details = feed?.details.filter(data => data.trip.id !== id) ?? [];
-    const trips = feed?.trips.filter(trip => trip.id !== id) ?? [];
-    if (row) {
-      trips.push(row.trip);
-      details.push(row);
-    }
-    trips.sort((a, b) => a.start_date.localeCompare(b.start_date) || a.name.localeCompare(b.name));
+    const previousFeed = latest.current.feed;
+    const feed = changeTrip(previousFeed, id, change);
+    if (refresh) request.current++;
+    else if (pendingRead.current?.revision === request.current) pendingRead.current.changes.push({ id, change });
+    const { details, trips } = feed;
     const byId = new Map(details.map(data => [data.trip.id, data]));
     const active = trips.filter(trip => trip.end_date >= localDate());
-    const saved = feed && active.every(trip => byId.has(trip.id))
-      ? saveCachedTrips(userId, active.map(trip => byId.get(trip.id)!)) : null;
-    const next = { ...latest.current, feed: { trips, details }, saved, error: '' };
+    const saved = previousFeed && active.every(trip => byId.get(trip.id)?.lists)
+      ? saveCachedTrips(userId, active.map(trip => byId.get(trip.id)!)) : latest.current.saved;
+    const next = { ...latest.current, feed, saved, error: '' };
     latest.current = next;
     setState(next);
-    reload();
+    if (refresh) reload();
   }
 
   const accountOffline = auth.offline || browserOffline();

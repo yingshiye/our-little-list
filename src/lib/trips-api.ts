@@ -1,9 +1,11 @@
 import { client, postgrestError } from './account';
 import { requireOnline } from './offline-network';
+import { countTripListRows, loadTripLists } from './trip-lists-api';
+import type { TripLists } from './trip-lists';
 import { changedFields, type EntryInput, type TripInput } from './trips';
 import type { Trip, TripEntry } from './types';
 
-export type TripData = { trip: Trip; entries: TripEntry[] };
+export type TripData = { trip: Trip; entries: TripEntry[]; lists?: TripLists };
 
 async function listRows<T extends { id: string }>(table: 'trips' | 'trip_entries', tripId?: string) {
   // Keyset pagination also keeps the itinerary complete past the API's per-request row limit.
@@ -30,23 +32,29 @@ export async function loadTrips() {
 }
 
 export async function loadTrip(id: string): Promise<TripData | null> {
-  const [trip, entries] = await Promise.all([
+  const [trip, entries, lists] = await Promise.all([
     client().from('trips').select('*').eq('id', id).maybeSingle(),
     loadTripEntries(id),
+    loadTripLists([id]),
   ]);
   if (trip.error) throw await postgrestError(trip.error, trip.status);
-  return trip.data ? { trip: trip.data as Trip, entries } : null;
+  return trip.data ? { trip: trip.data as Trip, entries, lists: lists?.get(id) } : null;
 }
 
 export function loadTripEntries(id: string) {
   return listRows<TripEntry>('trip_entries', id);
 }
 
-export async function countTripEntries(id: string) {
+async function countTripEntries(id: string) {
   const { count, error, status } = await client().from('trip_entries').select('id', { count: 'exact', head: true }).eq('trip_id', id);
   if (error) throw await postgrestError(error, status);
   if (count === null) throw new Error('Could not count the trip’s entries. Try again.');
   return count;
+}
+
+export async function countTripItems(id: string) {
+  const [entries, lists] = await Promise.all([countTripEntries(id), countTripListRows(id)]);
+  return entries + lists;
 }
 
 export async function createTrip(userId: string, input: TripInput): Promise<Trip> {

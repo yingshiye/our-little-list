@@ -35,3 +35,9 @@ export type TripEntry = Created & {
   created_by: string;
   updated_at: string;
 };
+
+type TripListRow = Created & { id: string; trip_id: string; name: string; created_by: string };
+export type TripTodo = TripListRow & { done: boolean; assignee_id: string | null };
+export type TripPackingCheck = { member_id: string; checked: boolean };
+export type TripPackingItem = TripListRow & { checks: TripPackingCheck[] };
+export type TripExpense = TripListRow & { amount_usd: number };

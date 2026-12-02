@@ -1,16 +1,18 @@
-import { Children, isValidElement, type ReactNode } from 'react';
+import { Children, isValidElement, type ComponentProps, type JSXElementConstructor, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AccountGuard } from './App';
-import { TripListPage, TripRoute } from './components/Trips';
+import { TripListPage, TripPage, TripRoute } from './components/Trips';
 import { TripEntryForm, TripForm } from './components/trips/TripForms';
+import { TripCheck, TripPacking, TripQuickAdd } from './components/trips/TripLists';
 import * as offlineTrips from './context/OfflineTripsContext';
 import { OfflineTripsProvider, useOfflineTrips } from './context/OfflineTripsContext';
 import { signOut } from './lib/account';
 import { readCachedAccount, readCachedTrips, saveCachedAccount, saveCachedTrips } from './lib/offline-cache';
 import { offlineFallbackDelay } from './lib/offline-network';
-import type { Profile, Trip, TripEntry } from './lib/types';
+import { emptyTripLists, setPackingCheck, upsertTripRow, type TripLists } from './lib/trip-lists';
+import type { Profile, Trip, TripEntry, TripPackingItem } from './lib/types';
 import { Notebook } from './components/Notebook';
 import { ConfirmDelete } from './components/ShoppingForms';
 import { AuthContext, AuthProvider, initialAuth } from './context/AuthContext';
@@ -35,6 +37,7 @@ const mocks = vi.hoisted(() => ({
   loadProfiles: vi.fn(),
   listTrips: vi.fn(),
   listEntries: vi.fn(),
+  listTripRows: vi.fn(),
   updateTrip: vi.fn(),
   findTrip: vi.fn(),
   deleteRow: vi.fn(),
@@ -94,6 +97,9 @@ vi.mock('./lib/supabase', () => ({
       select: () => {
         if (table === 'trips') return { order: () => ({ limit: mocks.listTrips }), eq: () => ({ maybeSingle: mocks.findTrip }) };
         if (table === 'trip_entries') return { order: () => ({ limit: () => ({ eq: (_column: string, id: string) => mocks.listEntries(id) }) }) };
+        if (['trip_todos', 'trip_packing_items', 'trip_expenses'].includes(table)) return {
+          in: (_column: string, ids: string[]) => ({ order: () => ({ limit: () => mocks.listTripRows(table, ids) }) }),
+        };
         if (table === 'profiles') return mocks.loadProfiles();
         return { eq: () => ({ maybeSingle: mocks.loadMember }) };
       },
@@ -161,6 +167,7 @@ beforeEach(() => {
   mocks.storedSessionUserId.mockReturnValue(null);
   mocks.onAuthStateChange.mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } });
   mocks.signOut.mockResolvedValue({ error: null });
+  mocks.listTripRows.mockResolvedValue({ data: [], error: null });
   mocks.loadSocial.mockResolvedValue({ comments: [], reactions: [] });
 });
 afterEach(() => {
@@ -548,12 +555,21 @@ function tripsView(pathname = '/', content?: ReactNode) {
 }
 const tripsViewAuth = { ...initialAuth, loading: false, member: true, userId: 'a', profile: alex, partner: bob };
 
-it('prefetches all unfinished trips and their entries from home, then replaces a slow cached read', async () => {
+it('prefetches all unfinished trips with their lists from home, then replaces a slow cached read', async () => {
   offlineStorage();
   seedOffline();
   const fresh = { ...trip, name: 'Updated mountain trip' };
   const river = { ...trip, id: 'river', name: 'River trip' };
   const ended = { ...trip, id: 'old', start_date: '2026-12-10', end_date: '2026-12-11' };
+  const listRow = { trip_id: fresh.id, created_by: 'b', created_at: stay.created_at };
+  const lists = {
+    todos: [{ ...listRow, id: 'task', name: 'Get a park pass', assignee_id: 'a', done: false }],
+    packing: [{ ...listRow, id: 'pack', name: 'Boots', checks: [{ member_id: 'b', checked: true }] }],
+    expenses: [{ ...listRow, id: 'expense', name: 'Parking', amount_usd: 12.50 }],
+  };
+  mocks.listTripRows.mockImplementation((table: string) => Promise.resolve({
+    data: { trip_todos: lists.todos, trip_packing_items: lists.packing, trip_expenses: lists.expenses }[table], error: null,
+  }));
   let finish!: (result: unknown) => void;
   mocks.listTrips.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
   mocks.listEntries.mockImplementation(id => Promise.resolve({ data: id === trip.id ? [stay] : [], error: null }));
@@ -567,7 +583,237 @@ it('prefetches all unfinished trips and their entries from home, then replaces a
   expect(mocks.listEntries.mock.calls).toEqual([['river'], [trip.id]]);
   expect(tripsView(destination)).toContain(fresh.name);
   expect(tripsView(destination)).not.toContain('Offline · saved');
-  expect(readCachedTrips('a')?.data).toEqual([{ trip: river, entries: [] }, { trip: fresh, entries: [stay] }]);
+  expect(mocks.listTripRows.mock.calls).toEqual([
+    ['trip_todos', ['river', trip.id]], ['trip_packing_items', ['river', trip.id]], ['trip_expenses', ['river', trip.id]],
+  ]);
+  expect(readCachedTrips('a')?.data).toEqual([
+    { trip: river, entries: [], lists: emptyTripLists }, { trip: fresh, entries: [stay], lists },
+  ]);
+  vi.stubGlobal('navigator', { onLine: false });
+  const offline = tripsView(destination);
+  expect(offline).toContain('Get a park pass');
+  expect(offline).toContain('Boots');
+  expect(offline).toContain('$92.50 of $100');
+});
+
+it('keeps the Plan and existing offline cache available when the lists migration is missing', async () => {
+  offlineStorage();
+  seedOffline();
+  const cached = readCachedTrips('a');
+  mocks.listTrips.mockResolvedValue({ data: [trip], error: null });
+  mocks.listEntries.mockResolvedValue({ data: [stay], error: null });
+  mocks.listTripRows.mockResolvedValueOnce({ data: null, error: { code: 'PGRST205', message: 'Missing table' }, status: 404 });
+  tripsView(destination);
+  await flush();
+  const html = tripsView(destination);
+  expect(html).toContain('Cabin');
+  expect(html).toContain('Apply the trip lists migration and try again.');
+  expect(readCachedTrips('a')).toEqual(cached);
+  expect(mocks.signOut).not.toHaveBeenCalled();
+});
+
+it('keeps a partner tick from an in-flight refresh alongside local ticks and adds', async () => {
+  offlineStorage();
+  const boots: TripPackingItem = {
+    id: 'boots', trip_id: trip.id, name: 'Boots', created_at: stay.created_at, created_by: 'a',
+    checks: [{ member_id: 'a', checked: false }, { member_id: 'b', checked: false }],
+  };
+  const gloves = { ...boots, id: 'gloves', name: 'Gloves' };
+  mocks.listTrips.mockResolvedValue({ data: [trip], error: null });
+  mocks.listEntries.mockResolvedValue({ data: [stay], error: null });
+  mocks.listTripRows.mockImplementation((table: string) =>
+    Promise.resolve({ data: table === 'trip_packing_items' ? [boots] : [], error: null }));
+  let access!: ReturnType<typeof useOfflineTrips>;
+  function TripProbe() { access = useOfflineTrips(); return null; }
+  const view = () => tripsView('/', <TripProbe />);
+  view();
+  await flush();
+  view();
+
+  let finish!: (result: unknown) => void;
+  mocks.listTripRows.mockImplementation((table: string) => table === 'trip_packing_items'
+    ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ data: [], error: null }));
+  access.reload();
+  view();
+  await flush();
+  const save = (update: (packing: TripLists['packing']) => TripLists['packing']) =>
+    access.apply(trip.id, current => current?.lists
+      ? { ...current, lists: { ...current.lists, packing: update(current.lists.packing) } }
+      : current ?? null, false);
+  save(items => setPackingCheck(items, boots.id, 'a', true));
+  view();
+  save(items => upsertTripRow(items, gloves));
+  view();
+  finish({ data: setPackingCheck([boots], boots.id, 'b', true), error: null });
+  await flush();
+  view();
+  const packing = access.feed?.details[0].lists?.packing;
+  expect(packing?.find(item => item.id === boots.id)?.checks).toEqual([
+    { member_id: 'a', checked: true }, { member_id: 'b', checked: true },
+  ]);
+  expect(packing?.map(item => item.id)).toEqual(['boots', 'gloves']);
+  expect(readCachedTrips('a')?.data[0].lists?.packing).toEqual(packing);
+  expect(mocks.listTrips).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a partner tick from an archived trip visibility refresh while saving my tick', async () => {
+  offlineStorage();
+  const doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  vi.stubGlobal('document', doc);
+  const archived = { ...trip, start_date: '2026-12-16', end_date: '2026-12-17' };
+  const boots: TripPackingItem = {
+    id: 'boots', trip_id: archived.id, name: 'Boots', created_at: stay.created_at, created_by: 'a',
+    checks: [{ member_id: 'a', checked: false }, { member_id: 'b', checked: false }],
+  };
+  mocks.listTrips.mockResolvedValue({ data: [archived], error: null });
+  mocks.findTrip.mockResolvedValue({ data: archived, error: null });
+  mocks.listEntries.mockResolvedValue({ data: [], error: null });
+  mocks.listTripRows.mockImplementation((table: string) =>
+    Promise.resolve({ data: table === 'trip_packing_items' ? [boots] : [], error: null }));
+  const update = { eq: vi.fn(), select: vi.fn(), maybeSingle: vi.fn().mockResolvedValue({ data: { checked: true }, error: null }) };
+  update.eq.mockReturnValue(update);
+  update.select.mockReturnValue(update);
+  mocks.updateTrip.mockReturnValue(update);
+
+  let tree: ReactNode;
+  function ArchivedTrip() {
+    tree = renderWithHooks(() => TripPage({ id: archived.id, userId: 'a' }));
+    return tree;
+  }
+  const view = () => tripsView(destination, <ArchivedTrip />);
+  view();
+  await flush();
+  view();
+  await flush();
+  view();
+
+  let finish!: (result: unknown) => void;
+  mocks.listTripRows.mockImplementation((table: string) => table === 'trip_packing_items'
+    ? new Promise(resolve => { finish = resolve; }) : Promise.resolve({ data: [], error: null }));
+  doc.dispatchEvent(new Event('visibilitychange'));
+  const packing = () => findElement<ComponentProps<typeof TripPacking>>(tree, TripPacking);
+  await packing().onTick(boots.id, 'a', true);
+  finish({ data: setPackingCheck([boots], boots.id, 'b', true), error: null });
+  await flush();
+  view();
+
+  expect(packing().rows[0].checks).toEqual([
+    { member_id: 'a', checked: true }, { member_id: 'b', checked: true },
+  ]);
+  expect(mocks.findTrip).toHaveBeenCalledTimes(2);
+});
+
+it('accepts five quick adds while saves are in flight, and keeps both a failed name and a newer draft', async () => {
+  const pending = new Map<string, { resolve: () => void; reject: (error: Error) => void }>();
+  const saved: string[] = [];
+  const add = vi.fn(async (name: string) => {
+    await new Promise<void>((resolve, reject) => pending.set(name, { resolve, reject }));
+    saved.push(name);
+  });
+  let tree: ReactNode;
+  function Add() {
+    tree = renderWithHooks(() => TripQuickAdd({
+      people: { me: 'a', partner: 'b', partnerName: 'Bob' }, disabled: false, onAdd: add,
+    }));
+    return tree;
+  }
+  const view = () => renderToStaticMarkup(<Add />);
+  const input = () => findElement<ComponentProps<'input'>>(tree, 'input');
+  const type = (value: string) => {
+    view();
+    input().onChange!({ target: { value } } as never);
+    view();
+  };
+  const submit = () => findElement<{ onSubmit: (event: unknown) => void }>(tree, 'form')
+    .onSubmit({ preventDefault: vi.fn() });
+  const names = ['Boots', 'Gloves', 'Water', 'Lamp', 'Hat'];
+  for (const name of names) {
+    type(name);
+    submit();
+    view();
+    expect(input().value).toBe('');
+    expect(input().disabled).toBe(false);
+  }
+  expect(add.mock.calls).toEqual(names.map(name => [name, ['a', 'b']]));
+  type('Sunscreen');
+  for (const name of [...names].reverse()) pending.get(name)!.resolve();
+  await flush();
+  expect(saved).toEqual([...names].reverse());
+  view();
+  expect(input().value).toBe('Sunscreen');
+  submit();
+  type('Socks');
+  pending.get('Sunscreen')!.reject(new Error('Save failed'));
+  await flush();
+  expect(view()).toContain('Sunscreen · Not saved.');
+  expect(input().value).toBe('Socks');
+  submit();
+  pending.get('Socks')!.reject(new Error('Save failed'));
+  await flush();
+  expect(view()).toContain('Not saved. Try again.');
+  expect(input().value).toBe('Socks');
+});
+
+it('ignores Enter during IME composition, including Safari’s key code 229', () => {
+  const add = vi.fn().mockResolvedValue(undefined);
+  let tree: ReactNode;
+  function Add() {
+    tree = renderWithHooks(() => TripQuickAdd({ disabled: false, onAdd: add }));
+    return tree;
+  }
+  const view = () => renderToStaticMarkup(<Add />);
+  const input = () => findElement<ComponentProps<'input'>>(tree, 'input');
+  const submit = () => findElement<{ onSubmit: (event: unknown) => void }>(tree, 'form')
+    .onSubmit({ preventDefault: vi.fn() });
+  const enter = { key: 'Enter', keyCode: 13, nativeEvent: { isComposing: false }, preventDefault: vi.fn() };
+  view();
+  input().onCompositionStart!({} as never);
+  input().onChange!({ target: { value: '雨衣' } } as never);
+  view();
+  input().onKeyDown!(enter as never);
+  submit();
+  expect(add).not.toHaveBeenCalled();
+  input().onCompositionEnd!({} as never);
+  input().onKeyDown!({ ...enter, keyCode: 229 } as never);
+  submit();
+  expect(add).not.toHaveBeenCalled();
+  expect(enter.preventDefault).not.toHaveBeenCalled();
+  input().onKeyDown!(enter as never);
+  submit();
+  expect(add).toHaveBeenCalledExactlyOnceWith('雨衣', []);
+});
+
+it.each([
+  Object.assign(new Error('Failed to fetch'), { status: 0 }),
+  Object.assign(new Error('permission denied'), { status: 401, code: '42501' }),
+])('reverts a failed tick and keeps the user and cache when writes lose the connection ($status)', async error => {
+  offlineStorage();
+  seedOffline();
+  const cached = readCachedTrips('a');
+  const notify = vi.fn();
+  let fail!: (error: Error) => void;
+  const save = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
+  let tree: ReactNode;
+  function Check() {
+    const { offline } = useOfflineTrips();
+    tree = renderWithHooks(() => TripCheck({ label: 'Boots · Bob', value: false, disabled: offline, save, onFailure: notify }));
+    return tree;
+  }
+  const view = () => tripsView('/', <Check />);
+  const input = () => findElement<ComponentProps<'input'>>(tree, 'input');
+  mocks.listTrips.mockImplementation(() => new Promise(() => {}));
+  view();
+  input().onChange!({ target: { checked: true } } as never);
+  view();
+  expect(input().checked).toBe(true);
+  fail(error);
+  await flush();
+  view();
+  expect(input().checked).toBe(false);
+  expect(input().disabled).toBe(true);
+  expect(notify).toHaveBeenLastCalledWith('Boots · Bob: check not saved. No connection.');
+  expect(mocks.signOut).not.toHaveBeenCalled();
+  expect(readCachedTrips('a')).toEqual(cached);
 });
 
 it('requires both a verified data readback and an activated controlling worker for Offline ready', async () => {
@@ -670,7 +916,7 @@ it('shows the connection failure inside the trip editor, keeps the draft, and le
   expect(onSaved).toHaveBeenCalledExactlyOnceWith(saved);
 });
 
-function findElement<Props>(tree: ReactNode, tag: string | typeof ConfirmDelete): Props {
+function findElement<Props>(tree: ReactNode, tag: string | JSXElementConstructor<never>): Props {
   function find(node: ReactNode): Props | undefined {
     for (const child of Children.toArray(node)) {
       if (!isValidElement<Props & { children?: ReactNode }>(child)) continue;

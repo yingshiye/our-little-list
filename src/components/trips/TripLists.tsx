@@ -1,0 +1,296 @@
+import { useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useOfflineTrips } from '../../context/OfflineTripsContext';
+import { formatUSD } from '../../lib/money';
+import {
+  createTripExpense, deleteTripListRow, editTripExpense, editTripTodo, renameTripPackingItem,
+} from '../../lib/trip-lists-api';
+import { tripCosts } from '../../lib/trip-lists';
+import { optionalAmount } from '../../lib/trips';
+import type { TripEntry, TripExpense, TripPackingItem, TripTodo } from '../../lib/types';
+import { ConfirmDelete } from '../ShoppingForms';
+import { TripDialog, TripFormActions, useTripWrite } from './TripForms';
+
+export type TripPeople = { me: string; partner?: string; partnerName: string };
+
+type AddAttempt = { id: number; name: string; save: () => Promise<void> };
+
+export function TripQuickAdd({ disabled, people, onAdd }: {
+  disabled: boolean; people?: TripPeople; onAdd: (name: string, bringers: string[]) => Promise<void>;
+}) {
+  const { canWrite, reportFailure } = useOfflineTrips();
+  const [name, setName] = useState('');
+  const [choice, setChoice] = useState('both');
+  const [error, setError] = useState('');
+  const [failed, setFailed] = useState<AddAttempt[]>([]);
+  const composing = useRef(false);
+  const compositionEnter = useRef(false);
+  const revision = useRef(0);
+  const available = !disabled && (!people || choice === 'me' || Boolean(people.partner));
+
+  async function save(attempt: AddAttempt, restoreAt?: number) {
+    try {
+      if (!canWrite()) throw new Error('Offline');
+      await attempt.save();
+    } catch (failure) {
+      if (reportFailure(failure) === 'handled') return;
+      if (restoreAt !== undefined && restoreAt === revision.current) {
+        setName(attempt.name);
+        setError(`Not saved. ${failure instanceof Error && failure.message.includes('migration') ? failure.message : 'Try again.'}`);
+      } else {
+        setFailed(previous => [...previous, attempt]);
+      }
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (composing.current || compositionEnter.current || !available || !name.trim()) return;
+    if (!canWrite()) { setError('No connection. Not saved.'); return; }
+    const bringers = people ? [
+      ...(choice === 'partner' ? [] : [people.me]),
+      ...(choice === 'me' || !people.partner ? [] : [people.partner]),
+    ] : [];
+    const id = ++revision.current;
+    const draft = name;
+    setName('');
+    setError('');
+    void save({ id, name: draft, save: () => onAdd(draft.trim(), bringers) }, id);
+  }
+
+  return <>
+    {(!disabled || name || error) && <form className="trip-quick-add" onSubmit={submit}>
+      <input aria-label={people ? 'Packing item name' : 'To-do name'} placeholder={people ? 'Add item' : 'Add a to-do'}
+        value={name} disabled={disabled} enterKeyHint="enter"
+        onChange={event => { revision.current++; setName(event.target.value); }}
+        onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+        onKeyDown={event => {
+          if (event.key !== 'Enter') return;
+          compositionEnter.current = composing.current || event.nativeEvent.isComposing || event.keyCode === 229;
+          // Let the input method commit the candidate and suppress any submit from that key.
+          if (compositionEnter.current) setTimeout(() => { compositionEnter.current = false; }, 0);
+        }} />
+      {people && <select aria-label="Who brings it" value={choice} disabled={disabled}
+        onChange={event => { revision.current++; setChoice(event.target.value); }}>
+        <option value="both" disabled={!people.partner}>Both</option>
+        <option value="me">Me</option>
+        <option value="partner" disabled={!people.partner}>{people.partnerName}</option>
+      </select>}
+      <button className="primary" disabled={!available}>Add</button>
+    </form>}
+    {error && <p role="alert">{error}</p>}
+    {!!failed.length && <ul className="trip-list-rows">
+      {failed.map(attempt => <li className="trip-failed-add" key={attempt.id}>
+        <p role="alert">{attempt.name} · Not saved.</p>
+        {!disabled && <button type="button" onClick={() => {
+          setFailed(previous => previous.filter(row => row.id !== attempt.id));
+          void save(attempt);
+        }}>Retry</button>}
+      </li>)}
+    </ul>}
+  </>;
+}
+
+export function TripCheck({ label, value, disabled, save, onFailure }: {
+  label: string; value: boolean; disabled: boolean;
+  save: (checked: boolean) => Promise<void>; onFailure: (message: string) => void;
+}) {
+  const { canWrite, reportFailure } = useOfflineTrips();
+  const [pending, setPending] = useState<boolean>();
+  const writing = useRef(false);
+
+  async function toggle(checked: boolean) {
+    if (writing.current || disabled || !canWrite()) return;
+    writing.current = true;
+    setPending(checked);
+    onFailure('');
+    try {
+      await save(checked);
+    } catch (error) {
+      const result = reportFailure(error);
+      if (result !== 'handled') {
+        const reason = result === 'offline' ? ' No connection.' : error instanceof Error ? ` ${error.message}` : '';
+        onFailure(`${label}: check not saved.${reason}`);
+      }
+    } finally {
+      writing.current = false;
+      setPending(undefined);
+    }
+  }
+
+  return <label className="trip-checkbox">
+    <input type="checkbox" aria-label={label} checked={pending ?? value} disabled={disabled || pending !== undefined}
+      onChange={event => void toggle(event.target.checked)} />
+  </label>;
+}
+
+function useCheckFailures() {
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  return {
+    show: (key: string, message: string) => setErrors(previous => ({ ...previous, [key]: message })),
+    feedback: Object.entries(errors).filter(([, value]) => value).map(([key, value]) => <p key={key} role="alert">{value}</p>),
+  };
+}
+
+const addedFirst = (a: { created_at: string; id: string }, b: typeof a) =>
+  a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+
+function TripRowName({ disabled, onEdit, children }: { disabled: boolean; onEdit: () => void; children: ReactNode }) {
+  return disabled ? <div className="trip-row-name">{children}</div>
+    : <button className="trip-row-name" type="button" onClick={onEdit}>{children}</button>;
+}
+
+export function TripTodos({ rows, people, disabled, onAdd, onTick, onEdit }: {
+  rows: TripTodo[]; people: TripPeople; disabled: boolean; onAdd: (name: string) => Promise<void>;
+  onTick: (row: TripTodo, done: boolean) => Promise<void>; onEdit: (row: TripTodo) => void;
+}) {
+  const failures = useCheckFailures();
+  return <div className="trip-checklist">
+    <TripQuickAdd disabled={disabled} onAdd={onAdd} />
+    {failures.feedback}
+    {rows.length ? <ul className="trip-list-rows">
+      {[...rows].sort((a, b) => Number(a.done) - Number(b.done) || addedFirst(a, b)).map(row => <li className="trip-todo-row" key={row.id}>
+        <TripCheck label={row.name} value={row.done} disabled={disabled} save={checked => onTick(row, checked)}
+          onFailure={message => failures.show(row.id, message)} />
+        <TripRowName disabled={disabled} onEdit={() => onEdit(row)}>
+          <span>{row.name}</span>
+          {row.assignee_id && <span className="trip-assignee">{row.assignee_id === people.me ? 'Me' : people.partnerName}</span>}
+        </TripRowName>
+      </li>)}
+    </ul> : <p>No to-dos yet.</p>}
+  </div>;
+}
+
+export function TripPacking({ rows, people, disabled, onAdd, onTick, onEdit }: {
+  rows: TripPackingItem[]; people: TripPeople; disabled: boolean;
+  onAdd: (name: string, bringers: string[]) => Promise<void>;
+  onTick: (id: string, memberId: string, checked: boolean) => Promise<void>; onEdit: (row: TripPackingItem) => void;
+}) {
+  const failures = useCheckFailures();
+  return <div className="trip-checklist trip-packing">
+    <TripQuickAdd disabled={disabled} people={people} onAdd={onAdd} />
+    {failures.feedback}
+    {rows.length ? <table className="trip-packing-table" aria-label="Packing list">
+      <thead><tr><th scope="col">Item</th><th scope="col">Me</th><th scope="col">{people.partnerName}</th></tr></thead>
+      <tbody>{[...rows].sort(addedFirst).map(row => {
+        const mine = row.checks.find(box => box.member_id === people.me);
+        const partner = row.checks.find(box => people.partner ? box.member_id === people.partner : box.member_id !== people.me);
+        return <tr key={row.id}>
+          <th scope="row"><TripRowName disabled={disabled} onEdit={() => onEdit(row)}>{row.name}</TripRowName></th>
+          {[mine, partner].map((box, column) => <td key={column}>{box && <TripCheck
+            label={`${row.name} · ${column === 0 ? 'Me' : people.partnerName}`} value={box.checked} disabled={disabled}
+            save={checked => onTick(row.id, box.member_id, checked)}
+            onFailure={message => failures.show(`${row.id}:${box.member_id}`, message)} />}</td>)}
+        </tr>;
+      })}</tbody>
+    </table> : <p>No packing items yet.</p>}
+  </div>;
+}
+
+export type ListEditor =
+  | { kind: 'todos'; row: TripTodo }
+  | { kind: 'packing'; row: TripPackingItem }
+  | { kind: 'expenses'; row?: TripExpense };
+
+export function TripListEditor({ editor, tripId, people, onClose, onSaved, onDeleted }: {
+  editor: ListEditor; tripId: string; people: TripPeople; onClose: () => void;
+  onSaved: (saved: ListEditor) => void; onDeleted: (deleted: ListEditor) => void;
+}) {
+  const { offline, canWrite, action } = useTripWrite(true);
+  const [name, setName] = useState(editor.row?.name ?? '');
+  const [assignee, setAssignee] = useState(editor.kind === 'todos' ? editor.row.assignee_id ?? '' : '');
+  const [amount, setAmount] = useState(editor.kind === 'expenses' ? editor.row?.amount_usd.toString() ?? '' : '');
+  const label = { todos: 'to-do', packing: 'packing item', expenses: 'expense' }[editor.kind];
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void action.run(async () => {
+      if (!canWrite()) throw new Error('Offline');
+      const updatedName = name === editor.row?.name ? name : name.trim();
+      if (!updatedName) throw new Error('Enter a name.');
+      if (editor.kind === 'todos') {
+        const row = await editTripTodo(editor.row, { name: updatedName, assignee_id: assignee || null });
+        onSaved({ kind: 'todos', row });
+      } else if (editor.kind === 'packing') {
+        const row = await renameTripPackingItem(editor.row, updatedName);
+        onSaved({ kind: 'packing', row });
+      } else {
+        const dollars = optionalAmount(amount, 'Amount');
+        if (dollars === null) throw new Error('Enter an amount.');
+        const input = { name: updatedName, amount_usd: dollars };
+        const row = editor.row ? await editTripExpense(editor.row, input) : await createTripExpense(tripId, people.me, input);
+        onSaved({ kind: 'expenses', row });
+      }
+    });
+  }
+
+  return <TripDialog title={`${editor.row ? 'Edit' : 'Add'} ${label}`} busy={action.busy} onClose={onClose}>
+    <form onSubmit={submit}>
+      <fieldset className="trip-fields" disabled={action.busy || offline}>
+        <label className="field">Name<input required value={name} onChange={event => setName(event.target.value)} /></label>
+        {editor.kind === 'todos' && <label className="field">Who does it
+          <select value={assignee} onChange={event => setAssignee(event.target.value)}>
+            <option value="">Unassigned</option>
+            <option value={people.me}>Me</option>
+            {(people.partner || (editor.row.assignee_id && editor.row.assignee_id !== people.me)) &&
+              <option value={people.partner ?? editor.row.assignee_id!}>{people.partnerName}</option>}
+          </select>
+        </label>}
+        {editor.kind === 'expenses' && <label className="field">Amount (USD)
+          <input type="number" required min="0" step="any" inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} />
+        </label>}
+      </fieldset>
+      <TripFormActions {...action} offline={offline} onClose={onClose} />
+      {editor.row && <div className="trip-entry-delete">
+        <ConfirmDelete label={label} busy={action.busy} disabled={offline} onDelete={() => void action.run(async () => {
+          if (!canWrite()) throw new Error('Offline');
+          if (!editor.row) return;
+          await deleteTripListRow(editor.kind, editor.row);
+          onDeleted(editor);
+        })} />
+      </div>}
+    </form>
+  </TripDialog>;
+}
+
+const tripMoney = (amount: number) => formatUSD(amount).replace(/\.00$/, '');
+
+export function TripBudget({ summary, onCosts, onAdd }: {
+  summary: ReturnType<typeof tripCosts>; onCosts: () => void; onAdd?: () => void;
+}) {
+  if (!summary.visible) return onAdd && <button className="trip-meta-action" type="button" onClick={onAdd}>+ Expense</button>;
+  const label = summary.budget === null ? tripMoney(summary.total) : `${tripMoney(summary.total)} of ${tripMoney(summary.budget)}`;
+  return <button className="trip-meta-action trip-budget" type="button" onClick={onCosts} aria-haspopup="dialog"
+    data-over={summary.over > 0 || undefined}>
+    <span className="visually-hidden">Costs: </span>
+    <span className="trip-budget-total">{label}</span>
+    {summary.progress !== null && <span className="trip-budget-track" aria-hidden="true">
+      <span style={{ width: `${summary.progress * 100}%` }} />
+    </span>}
+    {summary.over > 0 && <span>{tripMoney(summary.over)} over</span>}
+  </button>;
+}
+
+export function TripCosts({ summary, onClose, onAdd, onEntry, onExpense }: {
+  summary: ReturnType<typeof tripCosts>; onClose: () => void; onAdd?: () => void;
+  onEntry?: (entry: TripEntry) => void; onExpense?: (expense: TripExpense) => void;
+}) {
+  return <TripDialog title="Costs" busy={false} onClose={onClose}>
+    {summary.costs.length ? <ul className="trip-list-rows">
+      {summary.costs.map(cost => {
+        const edit = cost.kind === 'entry'
+          ? onEntry && (() => onEntry(cost.row))
+          : onExpense && (() => onExpense(cost.row));
+        return <li key={`${cost.kind}:${cost.row.id}`}>
+          <TripRowName disabled={!edit} onEdit={() => edit?.()}>
+            <span>{cost.name}</span><span>{formatUSD(cost.amount)}</span>
+          </TripRowName>
+        </li>;
+      })}
+    </ul> : <p>No costs yet.</p>}
+    <p>Total {formatUSD(summary.total)}</p>
+    <div className="actions">
+      {onAdd && <button className="primary" type="button" onClick={onAdd}>+ Expense</button>}
+      <button type="button" onClick={onClose}>Close</button>
+    </div>
+  </TripDialog>;
+}

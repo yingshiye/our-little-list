@@ -64,11 +64,11 @@ export function TripStays({ trip, entries, today, onAdd, onEdit }: EditEntry & {
 
 // Which days fit is decided when the page opens, then again only if the number of days, today or the
 // screen width changes. Re-measuring on content changes made other days close while reading an entry.
-function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCount: number, first: number) {
+function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCount: number, first: number, visible: boolean) {
   const [expanded, setExpanded] = useState([0]);
   useLayoutEffect(() => {
     const list = timeline.current;
-    if (!list) return;
+    if (!list || !visible) return;
     let active = true;
     let width = window.innerWidth;
     function measure() {
@@ -98,19 +98,19 @@ function useExpandedDays(timeline: React.RefObject<HTMLDivElement | null>, dayCo
       active = false;
       window.removeEventListener('resize', resized);
     };
-  }, [timeline, dayCount, first]);
+  }, [timeline, dayCount, first, visible]);
   return expanded;
 }
 
-export function TripTimeline({ trip, entries, today, onAdd, onEdit }: EditEntry & {
-  trip: Trip; entries: TripEntry[]; today: string; onAdd?: (day: number | null) => void;
+export function TripTimeline({ trip, entries, today, onAdd, onEdit, active = true }: EditEntry & {
+  trip: Trip; entries: TripEntry[]; today: string; onAdd?: (day: number | null) => void; active?: boolean;
 }) {
   const timeline = useRef<HTMLDivElement>(null);
   const id = useId();
   const days = useMemo(() => itineraryDays(trip, entries), [trip, entries]);
   const todayNumber = tripDayNumber(trip, today);
   const first = todayNumber >= 1 && todayNumber <= days.length - 1 ? todayNumber - 1 : 0;
-  const autoExpanded = useExpandedDays(timeline, days.length, first);
+  const autoExpanded = useExpandedDays(timeline, days.length, first, active);
   const [manual, setManual] = useState<Record<string, boolean>>({});
 
   return <div className="trip-timeline" ref={timeline}>
