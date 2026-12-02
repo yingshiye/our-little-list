@@ -900,6 +900,8 @@ body:has(.trip-dialog[open]) { overflow: hidden; }
 .trip-quick-add:has(select) { grid-template-columns: minmax(0, 1fr) minmax(85px, auto) auto; }
 .trip-quick-add :is(input, select, button) { padding-inline-start: 8px; }
 .trip-quick-add select { max-width: 112px; text-overflow: ellipsis; }
+.trip-sort { display: flex; align-items: center; justify-self: end; gap: 6px; color: var(--muted); }
+.trip-sort select { width: 104px; }
 .trip-list-rows { padding: 0; margin: 0; list-style: none; }
 .trip-list-rows li, .trip-packing-table tbody tr { border-block-end: 1px solid var(--border); }
 .trip-todo-row, .trip-failed-add { display: flex; gap: 4px; align-items: center; }

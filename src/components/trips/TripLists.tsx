@@ -4,7 +4,7 @@ import { formatUSD } from '../../lib/money';
 import {
   createTripExpense, deleteTripListRow, editTripExpense, editTripPackingItem, editTripTodo,
 } from '../../lib/trip-lists-api';
-import { packingBringers, tripCosts } from '../../lib/trip-lists';
+import { packingBringers, sortTripPacking, sortTripTodos, tripCosts, tripSortLabels, type TripSort } from '../../lib/trip-lists';
 import { optionalAmount } from '../../lib/trips';
 import type { TripEntry, TripExpense, TripPackingItem, TripTodo } from '../../lib/types';
 import { ConfirmDelete } from '../ShoppingForms';
@@ -99,9 +99,10 @@ export function TripQuickAdd({ disabled, people, onAdd }: {
   </>;
 }
 
-export function TripCheck({ label, value, disabled, save, onFailure }: {
+export function TripCheck({ label, value, disabled, save, onFailure, onPendingChange }: {
   label: string; value: boolean; disabled: boolean;
   save: (checked: boolean) => Promise<void>; onFailure: (message: string) => void;
+  onPendingChange?: (checked: boolean | undefined) => void;
 }) {
   const { canWrite, reportFailure } = useOfflineTrips();
   const [pending, setPending] = useState<boolean>();
@@ -111,6 +112,7 @@ export function TripCheck({ label, value, disabled, save, onFailure }: {
     if (writing.current || disabled || !canWrite()) return;
     writing.current = true;
     setPending(checked);
+    onPendingChange?.(checked);
     onFailure('');
     try {
       await save(checked);
@@ -123,6 +125,7 @@ export function TripCheck({ label, value, disabled, save, onFailure }: {
     } finally {
       writing.current = false;
       setPending(undefined);
+      onPendingChange?.(undefined);
     }
   }
 
@@ -140,8 +143,42 @@ function useCheckFailures() {
   };
 }
 
-const addedFirst = (a: { created_at: string; id: string }, b: typeof a) =>
-  a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+function usePendingChecks() {
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  function update(key: string, checked: boolean | undefined) {
+    setPending(previous => {
+      const next = { ...previous };
+      if (checked === undefined) delete next[key];
+      else next[key] = checked;
+      return next;
+    });
+  }
+  return { pending, update };
+}
+
+function useTripSort(list: 'todos' | 'packing') {
+  const key = `couple-lab:trip-sort:${list}`;
+  const [sort, setSort] = useState<TripSort>(() => {
+    try {
+      const saved = localStorage.getItem(key);
+      if (saved === 'name' || saved === 'who') return saved;
+    } catch { /* Storage may be unavailable. */ }
+    return 'added';
+  });
+  function changeSort(next: TripSort) {
+    setSort(next);
+    try { localStorage.setItem(key, next); } catch { /* Keep the choice for this view. */ }
+  }
+  return { sort, changeSort };
+}
+
+function TripSortControl({ sort, changeSort }: ReturnType<typeof useTripSort>) {
+  return <label className="trip-sort">Sort
+    <select value={sort} onChange={event => changeSort(event.target.value as TripSort)}>
+      {Object.entries(tripSortLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+    </select>
+  </label>;
+}
 
 function TripRowName({ disabled, onEdit, children }: { disabled: boolean; onEdit: () => void; children: ReactNode }) {
   return disabled ? <div className="trip-row-name">{children}</div>
@@ -153,12 +190,16 @@ export function TripTodos({ rows, people, disabled, onAdd, onTick, onEdit }: {
   onTick: (row: TripTodo, done: boolean) => Promise<void>; onEdit: (row: TripTodo) => void;
 }) {
   const failures = useCheckFailures();
+  const sort = useTripSort('todos');
+  const checks = usePendingChecks();
   return <div className="trip-checklist">
     <TripQuickAdd disabled={disabled} onAdd={onAdd} />
     {failures.feedback}
+    {rows.length > 0 && <TripSortControl {...sort} />}
     {rows.length ? <ul className="trip-list-rows">
-      {[...rows].sort((a, b) => Number(a.done) - Number(b.done) || addedFirst(a, b)).map(row => <li className="trip-todo-row" key={row.id}>
+      {sortTripTodos(rows, sort.sort, people.me, row => checks.pending[row.id] ?? row.done).map(row => <li className="trip-todo-row" key={row.id}>
         <TripCheck label={row.name} value={row.done} disabled={disabled} save={checked => onTick(row, checked)}
+          onPendingChange={checked => checks.update(row.id, checked)}
           onFailure={message => failures.show(row.id, message)} />
         <TripRowName disabled={disabled} onEdit={() => onEdit(row)}>
           <span>{row.name}</span>
@@ -175,20 +216,25 @@ export function TripPacking({ rows, people, disabled, onAdd, onTick, onEdit }: {
   onTick: (id: string, memberId: string, checked: boolean) => Promise<void>; onEdit: (row: TripPackingItem) => void;
 }) {
   const failures = useCheckFailures();
+  const sort = useTripSort('packing');
+  const checks = usePendingChecks();
   return <div className="trip-checklist trip-packing">
     <TripQuickAdd disabled={disabled} people={people} onAdd={onAdd} />
     {failures.feedback}
+    {rows.length > 0 && <TripSortControl {...sort} />}
     {rows.length ? <table className="trip-packing-table" aria-label="Packing list">
       <thead><tr><th scope="col">Item</th><th scope="col">Me</th><th scope="col">{people.partnerName}</th></tr></thead>
-      <tbody>{[...rows].sort(addedFirst).map(row => {
+      <tbody>{sortTripPacking(rows, sort.sort, people.me,
+        (row, box) => checks.pending[`${row.id}:${box.member_id}`] ?? box.checked).map(row => {
         const bringers = packingBringers(row);
         const mine = bringers.find(box => box.member_id === people.me);
         const partner = bringers.find(box => people.partner ? box.member_id === people.partner : box.member_id !== people.me);
         return <tr key={row.id}>
           <th scope="row"><TripRowName disabled={disabled} onEdit={() => onEdit(row)}>{row.name}</TripRowName></th>
-          {[mine, partner].map((box, column) => <td key={column}>{box && <TripCheck
+          {[mine, partner].map((box, column) => <td key={column}>{box && <TripCheck key={box.member_id}
             label={`${row.name} · ${column === 0 ? 'Me' : people.partnerName}`} value={box.checked} disabled={disabled}
             save={checked => onTick(row.id, box.member_id, checked)}
+            onPendingChange={checked => checks.update(`${row.id}:${box.member_id}`, checked)}
             onFailure={message => failures.show(`${row.id}:${box.member_id}`, message)} />}</td>)}
         </tr>;
       })}</tbody>

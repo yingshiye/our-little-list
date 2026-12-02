@@ -1,11 +1,40 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { tripCosts } from '../../lib/trip-lists';
 import type { TripEntry } from '../../lib/types';
 import { TripBudget, TripCosts, TripListEditor, TripPacking, TripTodos } from './TripLists';
 
 const shared = { id: 'row', trip_id: 'trip', created_by: 'a', created_at: '2026-12-01T00:00:00Z' };
 const actions = { onAdd: vi.fn(), onTick: vi.fn(), onEdit: vi.fn() };
+const people = { me: 'a', partnerName: 'Partner' };
+
+afterEach(() => vi.unstubAllGlobals());
+
+it.each([() => 'invalid', () => { throw new Error('Storage unavailable'); }])('defaults both lists to Added with unusable preferences', getItem => {
+  vi.stubGlobal('localStorage', { getItem });
+  const markup = renderToStaticMarkup(<>
+    <TripTodos rows={[{ ...shared, name: 'Buy tickets', done: false, assignee_id: null }]} people={people} disabled {...actions} />
+    <TripPacking rows={[{ ...shared, name: 'Boots', checks: [] }]} people={people} disabled {...actions} />
+  </>);
+  expect(markup.match(/<option value="added" selected="">Added<\/option>/g)).toHaveLength(2);
+});
+
+it('restores separate sort settings offline and hides the control on empty lists', () => {
+  const getItem = vi.fn().mockReturnValueOnce('who').mockReturnValueOnce('name');
+  vi.stubGlobal('localStorage', { getItem });
+  const todos = renderToStaticMarkup(<TripTodos rows={[{ ...shared, name: 'Buy tickets', done: false, assignee_id: null }]}
+    people={people} disabled {...actions} />);
+  const packing = renderToStaticMarkup(<TripPacking rows={[{ ...shared, name: 'Boots', checks: [] }]}
+    people={people} disabled {...actions} />);
+  expect(todos).toMatch(/Sort<select><option value="added">Added<\/option>.*<option value="who" selected="">Who/);
+  expect(packing).toMatch(/Sort<select><option value="added">Added<\/option><option value="name" selected="">Name/);
+  expect(getItem.mock.calls[0][0]).not.toBe(getItem.mock.calls[1][0]);
+  const empty = renderToStaticMarkup(<>
+    <TripTodos rows={[]} people={people} disabled {...actions} />
+    <TripPacking rows={[]} people={people} disabled {...actions} />
+  </>);
+  expect(empty).not.toContain('<select');
+});
 
 it('puts the viewer first, leaves non-bringer cells empty, and makes the offline boxes read-only', () => {
   const rows = [{ ...shared, name: 'Boots', checks: [

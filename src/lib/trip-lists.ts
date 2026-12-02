@@ -1,9 +1,39 @@
-import type { TripEntry, TripExpense, TripPackingItem, TripTodo } from './types';
+import type { TripEntry, TripExpense, TripPackingCheck, TripPackingItem, TripTodo } from './types';
 
 export type TripLists = { todos: TripTodo[]; packing: TripPackingItem[]; expenses: TripExpense[] };
 export const emptyTripLists: TripLists = { todos: [], packing: [], expenses: [] };
 
 export const packingBringers = (item: TripPackingItem) => item.checks.filter(box => box.bringing !== false);
+
+export const tripSortLabels = { added: 'Added', name: 'Name', who: 'Who' };
+export type TripSort = keyof typeof tripSortLabels;
+
+const names = new Intl.Collator(['zh-u-co-pinyin', 'en'], { numeric: true, sensitivity: 'base' });
+type SortableRow = Pick<TripTodo, 'created_at' | 'id' | 'name'>;
+
+const addedFirst = (a: SortableRow, b: SortableRow) =>
+  a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+
+function sortTripRows<Row extends SortableRow>(rows: readonly Row[], sort: TripSort,
+  done: (row: Row) => boolean, who: (row: Row) => number) {
+  const withinGroup = sort === 'name' ? (a: Row, b: Row) => names.compare(a.name, b.name)
+    : sort === 'who' ? (a: Row, b: Row) => who(a) - who(b) : () => 0;
+  return [...rows].sort((a, b) => Number(done(a)) - Number(done(b)) || withinGroup(a, b) || addedFirst(a, b));
+}
+
+export function sortTripTodos(rows: readonly TripTodo[], sort: TripSort, me: string,
+  done = (row: TripTodo) => row.done) {
+  return sortTripRows(rows, sort, done, row => row.assignee_id === me ? 0 : row.assignee_id ? 1 : 2);
+}
+
+export function sortTripPacking(rows: readonly TripPackingItem[], sort: TripSort, me: string,
+  checked = (_row: TripPackingItem, box: TripPackingCheck) => box.checked) {
+  return sortTripRows(rows, sort, row => packingBringers(row).every(box => checked(row, box)), row => {
+    const bringers = packingBringers(row);
+    if (bringers.length === 1) return bringers[0].member_id === me ? 0 : 1;
+    return 2;
+  });
+}
 
 export function tripCosts(entries: TripEntry[], expenses: TripExpense[], budget: number | null) {
   const costs = [
