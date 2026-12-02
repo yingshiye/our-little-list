@@ -5,12 +5,13 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AccountGuard } from './App';
 import { TripListPage, TripPage, TripRoute } from './components/Trips';
 import { TripEntryForm, TripForm } from './components/trips/TripForms';
-import { TripCheck, TripPacking, TripQuickAdd } from './components/trips/TripLists';
+import { TripCheck, TripListEditor, TripPacking, TripQuickAdd } from './components/trips/TripLists';
 import * as offlineTrips from './context/OfflineTripsContext';
 import { OfflineTripsProvider, useOfflineTrips } from './context/OfflineTripsContext';
 import { signOut } from './lib/account';
 import { readCachedAccount, readCachedTrips, saveCachedAccount, saveCachedTrips } from './lib/offline-cache';
 import { offlineFallbackDelay } from './lib/offline-network';
+import { tickTripPackingItem } from './lib/trip-lists-api';
 import { emptyTripLists, setPackingCheck, upsertTripRow, type TripLists } from './lib/trip-lists';
 import type { Profile, Trip, TripEntry, TripPackingItem } from './lib/types';
 import * as notebook from './components/Notebook';
@@ -38,6 +39,7 @@ const mocks = vi.hoisted(() => ({
   listTrips: vi.fn(),
   listEntries: vi.fn(),
   listTripRows: vi.fn(),
+  editPacking: vi.fn(),
   updateTrip: vi.fn(),
   findTrip: vi.fn(),
   deleteRow: vi.fn(),
@@ -91,6 +93,7 @@ vi.mock('./lib/supabase', () => ({
   storedSessionUserId: mocks.storedSessionUserId,
   supabase: {
     auth: { getSession: mocks.getSession, onAuthStateChange: mocks.onAuthStateChange, signOut: mocks.signOut },
+    rpc: mocks.editPacking,
     from: (table: string) => ({
       update: mocks.updateTrip,
       delete: mocks.deleteRow,
@@ -454,8 +457,15 @@ it('shows Offline on a cold launch without a cache or network', () => {
 });
 
 it('opens a cached trip and its stay from a cold offline launch', () => {
-  offlineStorage();
+  const storage = offlineStorage();
   seedOffline();
+  storage.setItem('couple-lab:offline:trips:a', JSON.stringify({
+    version: 1, userId: 'a', savedAt: Date.now(),
+    data: [{ trip, entries: [stay], lists: { ...emptyTripLists, packing: [{
+      id: 'boots', trip_id: trip.id, created_by: 'a', created_at: trip.created_at,
+      name: 'Boots', checks: [{ member_id: 'a', checked: true }],
+    }] } }],
+  }));
   mocks.storedSessionUserId.mockReturnValue('a');
   vi.stubGlobal('navigator', { onLine: false });
   authView(destination);
@@ -463,6 +473,8 @@ it('opens a cached trip and its stay from a cold offline launch', () => {
   expect(state).toMatchObject({ userId: 'a', profile: alex, partner: bob, offline: true });
   expect(html).toContain('Offline · saved Dec 19, 8:30 AM');
   for (const content of ['Mountain trip', 'Cabin', '42 Mountain Road', 'Key under mat', '$80', 'Directions']) expect(html).toContain(content);
+  expect(html).toMatch(/type="checkbox" aria-label="Boots · Me" disabled="" checked=""/);
+  expect(html).toContain('<div class="trip-row-name">Boots</div>');
   expect(html).not.toMatch(/\+ Add|Trip settings|>Edit<|Offline ready|Log in/);
   expect(authView('/shopping').html).toContain('Shopping is unavailable offline.');
   expect(mocks.listTrips).not.toHaveBeenCalled();
@@ -674,20 +686,74 @@ it('prefetches all unfinished trips with their lists from home, then replaces a 
   expect(offline).toContain('$92.50 of $100');
 });
 
-it('keeps the Plan and existing offline cache available when the lists migration is missing', async () => {
+it.each(['PGRST205', '42703'])('keeps the Plan and cache available with missing list schema (%s)', async code => {
   offlineStorage();
   seedOffline();
   const cached = readCachedTrips('a');
   mocks.listTrips.mockResolvedValue({ data: [trip], error: null });
   mocks.listEntries.mockResolvedValue({ data: [stay], error: null });
-  mocks.listTripRows.mockResolvedValueOnce({ data: null, error: { code: 'PGRST205', message: 'Missing table' }, status: 404 });
+  mocks.listTripRows.mockResolvedValueOnce({ data: null, error: { code, message: 'Missing schema' }, status: 400 });
   tripsView(destination);
   await flush();
   const html = tripsView(destination);
   expect(html).toContain('Cabin');
-  expect(html).toContain('Apply the trip lists migration and try again.');
+  expect(html).toContain('Apply the trip lists migrations through 0005_packing_bringers and try again.');
   expect(readCachedTrips('a')).toEqual(cached);
   expect(mocks.signOut).not.toHaveBeenCalled();
+});
+
+it('prefills the active bringers and saves each packing field independently', async () => {
+  const row: TripPackingItem = {
+    id: 'boots', trip_id: trip.id, name: 'Boots', created_at: trip.created_at, created_by: 'a',
+    checks: [{ member_id: 'a', checked: false, bringing: true }, { member_id: 'b', checked: true, bringing: false }],
+  };
+  const onSaved = vi.fn();
+  let tree: ReactNode;
+  function Editor() {
+    tree = renderWithHooks(() => TripListEditor({ editor: { kind: 'packing', row }, tripId: trip.id,
+      people: { me: 'a', partner: 'b', partnerName: 'Bob' }, onClose: vi.fn(), onSaved, onDeleted: vi.fn() }));
+    return tree;
+  }
+  const view = () => renderToStaticMarkup(<Editor />);
+  const setName = (value: string) => findElement<ComponentProps<'input'>>(tree, 'input').onChange!({ target: { value } } as never);
+  const select = (value: string) => findElement<ComponentProps<'select'>>(tree, 'select').onChange!({ target: { value } } as never);
+  const submit = () => findElement<ComponentProps<'form'>>(tree, 'form').onSubmit!({ preventDefault: vi.fn() } as never);
+
+  expect(view()).toContain('<option value="me" selected="">Me</option>');
+  setName('Hiking boots');
+  view();
+  mocks.editPacking.mockResolvedValueOnce({ data: { ...row, name: 'Hiking boots' }, error: null });
+  submit();
+  await flush();
+
+  view();
+  setName(row.name);
+  select('both');
+  view();
+  const updated = { ...row, checks: row.checks.map(box => ({ ...box, bringing: true })) };
+  mocks.editPacking.mockResolvedValueOnce({ data: updated, error: null });
+  submit();
+  await flush();
+  expect(mocks.editPacking.mock.calls).toEqual([
+    ['edit_trip_packing_item', { p_item_id: row.id, p_name: 'Hiking boots' }],
+    ['edit_trip_packing_item', { p_item_id: row.id, p_bringers: ['a', 'b'] }],
+  ]);
+  expect(onSaved).toHaveBeenLastCalledWith({ kind: 'packing', row: updated });
+
+  view();
+  select('');
+  view();
+  submit();
+  await flush();
+  expect(view()).toContain('Choose who brings this item.');
+  expect(mocks.editPacking).toHaveBeenCalledTimes(2);
+
+  vi.stubGlobal('navigator', { onLine: false });
+  select('partner');
+  view();
+  submit();
+  await flush();
+  expect(mocks.editPacking).toHaveBeenCalledTimes(2);
 });
 
 it('keeps a partner tick from an in-flight refresh alongside local ticks and adds', async () => {
@@ -892,6 +958,31 @@ it.each([
   expect(notify).toHaveBeenLastCalledWith('Boots · Bob: check not saved. No connection.');
   expect(mocks.signOut).not.toHaveBeenCalled();
   expect(readCachedTrips('a')).toEqual(cached);
+});
+
+it('reverts a packing toggle and reports the failure if the other phone removed the box', async () => {
+  const query = { eq: vi.fn(), select: vi.fn(), maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) };
+  query.eq.mockReturnValue(query);
+  query.select.mockReturnValue(query);
+  mocks.updateTrip.mockReturnValue(query);
+  const notify = vi.fn();
+  let tree: ReactNode;
+  function Check() {
+    tree = renderWithHooks(() => TripCheck({ label: 'Boots · Bob', value: false, disabled: false,
+      save: checked => tickTripPackingItem('boots', 'b', checked), onFailure: notify }));
+    return tree;
+  }
+  const view = () => renderToStaticMarkup(<Check />);
+  const input = () => findElement<ComponentProps<'input'>>(tree, 'input');
+  view();
+  input().onChange!({ target: { checked: true } } as never);
+  view();
+  expect(input().checked).toBe(true);
+  await flush();
+  view();
+  expect(query.eq).toHaveBeenCalledWith('bringing', true);
+  expect(input().checked).toBe(false);
+  expect(notify).toHaveBeenLastCalledWith('Boots · Bob: check not saved. This box is no longer available. Refresh the packing list.');
 });
 
 it('requires both a verified data readback and an activated controlling worker for Offline ready', async () => {

@@ -73,7 +73,8 @@ function isTripLists(value: unknown, tripId: string): value is TripLists {
   return validRows(value.todos, row => typeof row.done === 'boolean' && textOrNull(row.assignee_id))
     && validRows(value.expenses, row => row.amount_usd !== null && amount(row.amount_usd))
     && validRows(value.packing, row => Array.isArray(row.checks) && row.checks.length >= 1 && row.checks.length <= 2
-      && row.checks.every(box => record(box) && string(box.member_id) && typeof box.checked === 'boolean')
+      && row.checks.every(box => record(box) && string(box.member_id) && typeof box.checked === 'boolean'
+        && (box.bringing === undefined || typeof box.bringing === 'boolean'))
       && new Set(row.checks.map(box => box.member_id)).size === row.checks.length);
 }
 

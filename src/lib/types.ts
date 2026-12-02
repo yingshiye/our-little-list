@@ -38,6 +38,7 @@ export type TripEntry = Created & {
 
 type TripListRow = Created & { id: string; trip_id: string; name: string; created_by: string };
 export type TripTodo = TripListRow & { done: boolean; assignee_id: string | null };
-export type TripPackingCheck = { member_id: string; checked: boolean };
+// Older cached checks and the packing creation RPC can omit bringing.
+export type TripPackingCheck = { member_id: string; checked: boolean; bringing?: boolean };
 export type TripPackingItem = TripListRow & { checks: TripPackingCheck[] };
 export type TripExpense = TripListRow & { amount_usd: number };

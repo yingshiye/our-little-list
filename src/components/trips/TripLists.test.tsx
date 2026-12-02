@@ -8,7 +8,9 @@ const shared = { id: 'row', trip_id: 'trip', created_by: 'a', created_at: '2026-
 const actions = { onAdd: vi.fn(), onTick: vi.fn(), onEdit: vi.fn() };
 
 it('puts the viewer first, leaves non-bringer cells empty, and makes the offline boxes read-only', () => {
-  const rows = [{ ...shared, name: 'Boots', checks: [{ member_id: 'a', checked: true }] }];
+  const rows = [{ ...shared, name: 'Boots', checks: [
+    { member_id: 'a', checked: true }, { member_id: 'b', checked: true, bringing: false },
+  ] }];
   const online = renderToStaticMarkup(<TripPacking rows={rows} people={{ me: 'b', partner: 'a', partnerName: 'Alex' }} disabled={false} {...actions} />);
   expect(online).toMatch(/<th scope="col">Me<\/th><th scope="col">Alex<\/th>/);
   expect(online).toMatch(/<td><\/td><td><label[^>]*><input type="checkbox" aria-label="Boots · Alex" checked=""/);
@@ -17,6 +19,17 @@ it('puts the viewer first, leaves non-bringer cells empty, and makes the offline
   const offline = renderToStaticMarkup(<TripPacking rows={rows} people={{ me: 'a', partner: 'b', partnerName: 'Bob' }} disabled {...actions} />);
   expect(offline).toMatch(/<td><label[^>]*><input type="checkbox" aria-label="Boots · Me" disabled="" checked="".*?<\/td><td><\/td>/);
   expect(offline).not.toMatch(/<form|<button/);
+});
+
+it('keeps the current bringer selected while the partner is unavailable', () => {
+  const row = { ...shared, name: 'Boots', checks: [{ member_id: 'b', checked: true, bringing: true }] };
+  const markup = renderToStaticMarkup(<TripListEditor editor={{ kind: 'packing', row }} tripId="trip"
+    people={{ me: 'a', partnerName: 'Partner' }} onClose={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} />);
+  expect(markup).toContain('Who brings it<select>');
+  expect(markup).toContain('<option value="both" disabled="">Both</option>');
+  expect(markup).toContain('<option value="me">Me</option>');
+  expect(markup).toContain('<option value="partner" disabled="" selected="">Partner</option>');
+  expect(markup.match(/<option /g)).toHaveLength(3);
 });
 
 it('sorts unfinished to-dos above completed ones and labels the assignee relative to the viewer', () => {

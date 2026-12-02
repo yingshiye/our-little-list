@@ -2,15 +2,29 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useOfflineTrips } from '../../context/OfflineTripsContext';
 import { formatUSD } from '../../lib/money';
 import {
-  createTripExpense, deleteTripListRow, editTripExpense, editTripTodo, renameTripPackingItem,
+  createTripExpense, deleteTripListRow, editTripExpense, editTripPackingItem, editTripTodo,
 } from '../../lib/trip-lists-api';
-import { tripCosts } from '../../lib/trip-lists';
+import { packingBringers, tripCosts } from '../../lib/trip-lists';
 import { optionalAmount } from '../../lib/trips';
 import type { TripEntry, TripExpense, TripPackingItem, TripTodo } from '../../lib/types';
 import { ConfirmDelete } from '../ShoppingForms';
 import { TripDialog, TripFormActions, useTripWrite } from './TripForms';
 
 export type TripPeople = { me: string; partner?: string; partnerName: string };
+
+function BringerOptions({ people }: { people: TripPeople }) {
+  return <>
+    <option value="both" disabled={!people.partner}>Both</option>
+    <option value="me">Me</option>
+    <option value="partner" disabled={!people.partner}>{people.partnerName}</option>
+  </>;
+}
+
+function chosenBringers(people: TripPeople, choice: string) {
+  if (choice === 'me') return [people.me];
+  if (people.partner && choice === 'both') return [people.me, people.partner];
+  if (people.partner && choice === 'partner') return [people.partner];
+}
 
 type AddAttempt = { id: number; name: string; save: () => Promise<void> };
 
@@ -25,7 +39,8 @@ export function TripQuickAdd({ disabled, people, onAdd }: {
   const composing = useRef(false);
   const compositionEnter = useRef(false);
   const revision = useRef(0);
-  const available = !disabled && (!people || choice === 'me' || Boolean(people.partner));
+  const bringers = people ? chosenBringers(people, choice) : [];
+  const available = !disabled && bringers !== undefined;
 
   async function save(attempt: AddAttempt, restoreAt?: number) {
     try {
@@ -44,12 +59,8 @@ export function TripQuickAdd({ disabled, people, onAdd }: {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (composing.current || compositionEnter.current || !available || !name.trim()) return;
+    if (composing.current || compositionEnter.current || disabled || !bringers || !name.trim()) return;
     if (!canWrite()) { setError('No connection. Not saved.'); return; }
-    const bringers = people ? [
-      ...(choice === 'partner' ? [] : [people.me]),
-      ...(choice === 'me' || !people.partner ? [] : [people.partner]),
-    ] : [];
     const id = ++revision.current;
     const draft = name;
     setName('');
@@ -71,9 +82,7 @@ export function TripQuickAdd({ disabled, people, onAdd }: {
         }} />
       {people && <select aria-label="Who brings it" value={choice} disabled={disabled}
         onChange={event => { revision.current++; setChoice(event.target.value); }}>
-        <option value="both" disabled={!people.partner}>Both</option>
-        <option value="me">Me</option>
-        <option value="partner" disabled={!people.partner}>{people.partnerName}</option>
+        <BringerOptions people={people} />
       </select>}
       <button className="primary" disabled={!available}>Add</button>
     </form>}
@@ -172,8 +181,9 @@ export function TripPacking({ rows, people, disabled, onAdd, onTick, onEdit }: {
     {rows.length ? <table className="trip-packing-table" aria-label="Packing list">
       <thead><tr><th scope="col">Item</th><th scope="col">Me</th><th scope="col">{people.partnerName}</th></tr></thead>
       <tbody>{[...rows].sort(addedFirst).map(row => {
-        const mine = row.checks.find(box => box.member_id === people.me);
-        const partner = row.checks.find(box => people.partner ? box.member_id === people.partner : box.member_id !== people.me);
+        const bringers = packingBringers(row);
+        const mine = bringers.find(box => box.member_id === people.me);
+        const partner = bringers.find(box => people.partner ? box.member_id === people.partner : box.member_id !== people.me);
         return <tr key={row.id}>
           <th scope="row"><TripRowName disabled={disabled} onEdit={() => onEdit(row)}>{row.name}</TripRowName></th>
           {[mine, partner].map((box, column) => <td key={column}>{box && <TripCheck
@@ -199,6 +209,9 @@ export function TripListEditor({ editor, tripId, people, onClose, onSaved, onDel
   const [name, setName] = useState(editor.row?.name ?? '');
   const [assignee, setAssignee] = useState(editor.kind === 'todos' ? editor.row.assignee_id ?? '' : '');
   const [amount, setAmount] = useState(editor.kind === 'expenses' ? editor.row?.amount_usd.toString() ?? '' : '');
+  const bringers = editor.kind === 'packing' ? packingBringers(editor.row) : [];
+  const initialChoice = bringers.length === 2 ? 'both' : bringers[0]?.member_id === people.me ? 'me' : 'partner';
+  const [choice, setChoice] = useState(initialChoice);
   const label = { todos: 'to-do', packing: 'packing item', expenses: 'expense' }[editor.kind];
 
   function submit(event: FormEvent) {
@@ -211,7 +224,12 @@ export function TripListEditor({ editor, tripId, people, onClose, onSaved, onDel
         const row = await editTripTodo(editor.row, { name: updatedName, assignee_id: assignee || null });
         onSaved({ kind: 'todos', row });
       } else if (editor.kind === 'packing') {
-        const row = await renameTripPackingItem(editor.row, updatedName);
+        const nextBringers = choice === initialChoice ? undefined : chosenBringers(people, choice);
+        if (choice !== initialChoice && !nextBringers) throw new Error('Choose who brings this item.');
+        const row = await editTripPackingItem(editor.row.id, {
+          name: updatedName === editor.row.name ? undefined : updatedName,
+          bringers: nextBringers,
+        });
         onSaved({ kind: 'packing', row });
       } else {
         const dollars = optionalAmount(amount, 'Amount');
@@ -233,6 +251,11 @@ export function TripListEditor({ editor, tripId, people, onClose, onSaved, onDel
             <option value={people.me}>Me</option>
             {(people.partner || (editor.row.assignee_id && editor.row.assignee_id !== people.me)) &&
               <option value={people.partner ?? editor.row.assignee_id!}>{people.partnerName}</option>}
+          </select>
+        </label>}
+        {editor.kind === 'packing' && <label className="field">Who brings it
+          <select value={choice} onChange={event => setChoice(event.target.value)}>
+            <BringerOptions people={people} />
           </select>
         </label>}
         {editor.kind === 'expenses' && <label className="field">Amount (USD)

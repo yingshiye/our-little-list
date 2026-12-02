@@ -10,11 +10,12 @@ type ListRow<K extends ListKind> = TripLists[K][number];
 type ExpenseInput = Pick<TripExpense, 'name' | 'amount_usd'>;
 type TodoInput = Pick<TripTodo, 'name' | 'assignee_id'>;
 type ListChanges = Partial<ExpenseInput & TodoInput & Pick<TripTodo, 'done'>>;
-const packingFields = '*,checks:trip_packing_checks(member_id,checked)';
+const packingFields = '*,checks:trip_packing_checks(member_id,checked,bringing)';
+export const packingMigrationMessage = 'Trip lists are unavailable. Apply the trip lists migrations through 0005_packing_bringers and try again.';
 
 function missingSchema(error: unknown) {
   return error instanceof Error && 'code' in error
-    && ['42P01', 'PGRST200', 'PGRST202', 'PGRST205'].includes(String(error.code));
+    && ['42703', '42P01', 'PGRST200', 'PGRST202', 'PGRST205'].includes(String(error.code));
 }
 
 async function listRows<K extends ListKind>(kind: K, tripIds: string[]): Promise<ListRow<K>[]> {
@@ -70,9 +71,10 @@ export async function countTripListRows(tripId: string) {
   return counts.reduce((total, count) => total + count, 0);
 }
 
-async function writeError(error: { code: string; message: string }, status: number) {
+async function writeError(error: { code: string; message: string }, status: number,
+  migrationMessage = 'Trip lists are unavailable. Apply the trip lists migration and try again.') {
   const converted = await postgrestError(error, status);
-  return missingSchema(converted) ? new Error('Trip lists are unavailable. Apply the trip lists migration and try again.') : converted;
+  return missingSchema(converted) ? new Error(migrationMessage) : converted;
 }
 
 async function insertRow<K extends 'todos' | 'expenses'>(kind: K, tripId: string, userId: string, input: { name: string }) {
@@ -93,11 +95,10 @@ export async function createTripPackingItem(tripId: string, name: string, bringe
   return data as TripPackingItem;
 }
 
-async function editRow<K extends ListKind>(kind: K, tripId: string, id: string, changes: ListChanges) {
+async function editRow<K extends Exclude<ListKind, 'packing'>>(kind: K, tripId: string, id: string, changes: ListChanges) {
   requireOnline();
   const table = client().from(tables[kind]);
-  const fields = kind === 'packing' ? packingFields : '*';
-  const request = Object.keys(changes).length ? table.update(changes).select(fields) : table.select(fields);
+  const request = Object.keys(changes).length ? table.update(changes).select() : table.select();
   const { data, error, status } = await request.eq('id', id).eq('trip_id', tripId).maybeSingle();
   if (error) throw await writeError(error, status);
   if (!data) throw new Error('This item was already deleted.');
@@ -108,16 +109,25 @@ export const editTripTodo = (row: TripTodo, input: TodoInput) =>
   editRow('todos', row.trip_id, row.id, changedFields<TodoInput>(row, input));
 export const editTripExpense = (row: TripExpense, input: ExpenseInput) =>
   editRow('expenses', row.trip_id, row.id, changedFields<ExpenseInput>(row, input));
-export const renameTripPackingItem = (row: TripPackingItem, name: string) =>
-  editRow('packing', row.trip_id, row.id, changedFields({ name: row.name }, { name }));
 export const tickTripTodo = (row: TripTodo, done: boolean) => editRow('todos', row.trip_id, row.id, { done });
+
+export async function editTripPackingItem(itemId: string, changes: { name?: string; bringers?: string[] }) {
+  requireOnline();
+  const { data, error, status } = await client().rpc('edit_trip_packing_item', {
+    p_item_id: itemId,
+    ...(changes.name !== undefined && { p_name: changes.name }),
+    ...(changes.bringers !== undefined && { p_bringers: changes.bringers }),
+  });
+  if (error) throw await writeError(error, status, packingMigrationMessage);
+  return data as TripPackingItem;
+}
 
 export async function tickTripPackingItem(itemId: string, memberId: string, checked: boolean) {
   requireOnline();
   const { data, error, status } = await client().from('trip_packing_checks').update({ checked })
-    .eq('item_id', itemId).eq('member_id', memberId).select('checked').maybeSingle();
-  if (error) throw await writeError(error, status);
-  if (!data) throw new Error('This item was already deleted.');
+    .eq('item_id', itemId).eq('member_id', memberId).eq('bringing', true).select('checked').maybeSingle();
+  if (error) throw await writeError(error, status, packingMigrationMessage);
+  if (!data) throw new Error('This box is no longer available. Refresh the packing list.');
 }
 
 export async function deleteTripListRow(kind: ListKind, row: ListRow<ListKind>) {

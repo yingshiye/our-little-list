@@ -3,7 +3,7 @@ import { LayoutGroup, motion } from 'motion/react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useOfflineTrips } from '../context/OfflineTripsContext';
-import { createTripPackingItem, createTripTodo, loadTripPartner, tickTripPackingItem, tickTripTodo } from '../lib/trip-lists-api';
+import { createTripPackingItem, createTripTodo, loadTripPartner, packingMigrationMessage, tickTripPackingItem, tickTripTodo } from '../lib/trip-lists-api';
 import { emptyTripLists, setPackingCheck, tripCosts, upsertTripRow, type TripLists } from '../lib/trip-lists';
 import { countTripItems, deleteTrip, loadTrip, type TripData } from '../lib/trips-api';
 import { formatTripDates, localDate, tripCountdown } from '../lib/trips';
@@ -217,19 +217,18 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
     else apply(id, (current = data) => change(current), refresh);
   }
 
-  function updateLists(change: (lists: TripLists) => TripLists) {
-    update(current => current.lists ? { ...current, lists: change(current.lists) } : current, false);
+  function updateLists(change: (lists: TripLists) => TripLists, refresh = false) {
+    update(current => current.lists ? { ...current, lists: change(current.lists) } : current, refresh);
   }
 
   function saveListRow(edit: ListEditor) {
-    updateLists(lists => {
+    if (edit.kind === 'packing') {
+      updateLists(lists => ({ ...lists, packing: upsertTripRow(lists.packing, edit.row) }), true);
+      if (archived) void history.reload();
+    } else updateLists(lists => {
       if (edit.kind === 'todos') {
         const current = lists.todos.find(row => row.id === edit.row.id);
         return { ...lists, todos: upsertTripRow(lists.todos, { ...edit.row, done: current?.done ?? edit.row.done }) };
-      }
-      if (edit.kind === 'packing') {
-        const current = lists.packing.find(row => row.id === edit.row.id);
-        return { ...lists, packing: upsertTripRow(lists.packing, { ...edit.row, checks: current?.checks ?? edit.row.checks }) };
       }
       return edit.row ? { ...lists, expenses: upsertTripRow(lists.expenses, edit.row) } : lists;
     });
@@ -290,7 +289,7 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
       </div>
       {!lists && (!offline || view !== 'plan') && (offline
         ? <p>These lists have yet to be saved on this device.</p>
-        : <ReadStatus ready={false} error="Trip lists are unavailable. Apply the trip lists migration and try again."
+        : <ReadStatus ready={false} error={packingMigrationMessage}
           retry={archived ? history.reload : reload} loading="" />)}
       {view !== 'plan' && partnerLookup.error && <ReadStatus ready={false} error={partnerLookup.error}
         retry={partnerLookup.reload} loading="" />}

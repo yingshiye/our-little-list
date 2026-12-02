@@ -3,6 +3,8 @@ import type { TripEntry, TripExpense, TripPackingItem, TripTodo } from './types'
 export type TripLists = { todos: TripTodo[]; packing: TripPackingItem[]; expenses: TripExpense[] };
 export const emptyTripLists: TripLists = { todos: [], packing: [], expenses: [] };
 
+export const packingBringers = (item: TripPackingItem) => item.checks.filter(box => box.bringing !== false);
+
 export function tripCosts(entries: TripEntry[], expenses: TripExpense[], budget: number | null) {
   const costs = [
     ...entries.flatMap(entry => entry.cost_usd === null ? [] : [{

@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import {
   createTripExpense, createTripPackingItem, createTripTodo, deleteTripListRow, editTripExpense, editTripTodo,
-  renameTripPackingItem, tickTripPackingItem, tickTripTodo,
+  editTripPackingItem, tickTripPackingItem, tickTripTodo,
 } from './trip-lists-api';
 import { countTripItems } from './trips-api';
 import { setPackingCheck } from './trip-lists';
@@ -31,7 +31,8 @@ it('writes each packing column using its own item and member key', async () => {
   expect(from.mock.calls).toEqual([['trip_packing_checks'], ['trip_packing_checks']]);
   expect(query.update.mock.calls).toEqual([[{ checked: true }], [{ checked: true }]]);
   expect(query.eq.mock.calls).toEqual([
-    ['item_id', row.id], ['member_id', 'a'], ['item_id', row.id], ['member_id', 'b'],
+    ['item_id', row.id], ['member_id', 'a'], ['bringing', true],
+    ['item_id', row.id], ['member_id', 'b'], ['bringing', true],
   ]);
   const first = setPackingCheck([item], row.id, 'b', true);
   expect(setPackingCheck(first, row.id, 'a', true)[0].checks).toEqual([
@@ -50,12 +51,21 @@ it('creates packing items and their members in a single RPC', async () => {
 
 it('patches only user edits and reports a deletion even for an unchanged draft', async () => {
   query.maybeSingle.mockResolvedValueOnce({ data: { ...todo, name: 'Rename', assignee_id: 'b', done: true }, error: null })
-    .mockResolvedValueOnce({ data: null, error: null })
     .mockResolvedValueOnce({ data: null, error: null });
+  rpc.mockResolvedValue({ error: { code: 'P0002', message: 'This packing item was already deleted.' }, status: 400 });
+  postgrestError.mockImplementation(async error => Object.assign(new Error(error.message), error));
   await expect(editTripTodo(todo, { name: 'Rename', assignee_id: null })).resolves.toMatchObject({ assignee_id: 'b', done: true });
   await expect(editTripExpense(expense, { name: row.name, amount_usd: 7.50 })).rejects.toThrow('already deleted');
-  await expect(renameTripPackingItem(item, item.name)).rejects.toThrow('already deleted');
+  await expect(editTripPackingItem(item.id, {})).rejects.toThrow('already deleted');
   expect(query.update.mock.calls).toEqual([[{ name: 'Rename' }], [{ amount_usd: 7.50 }]]);
+});
+
+it('points to migration 0005 when editing or ticking before it has been applied', async () => {
+  postgrestError.mockImplementation(async error => Object.assign(new Error(error.message), error));
+  rpc.mockResolvedValue({ error: { code: 'PGRST202', message: 'Missing function' }, status: 404 });
+  query.maybeSingle.mockResolvedValue({ error: { code: '42703', message: 'Missing column' }, status: 400 });
+  await expect(editTripPackingItem(item.id, { name: 'Boots' })).rejects.toThrow('Apply the trip lists migrations through 0005_packing_bringers');
+  await expect(tickTripPackingItem(item.id, 'a', true)).rejects.toThrow('Apply the trip lists migrations through 0005_packing_bringers');
 });
 
 it('counts itinerary, to-dos, packing items, and expenses once each for the trip delete confirmation', async () => {
@@ -75,7 +85,7 @@ it('blocks every new mutation before sending a request while disconnected', asyn
   try {
     const attempts = await Promise.allSettled([
       createTripTodo('trip', 'a', 'Todo'), editTripTodo(todo, todo), tickTripTodo(todo, true),
-      createTripPackingItem('trip', 'Boots', ['a', 'b']), renameTripPackingItem(item, 'Boots'),
+      createTripPackingItem('trip', 'Boots', ['a', 'b']), editTripPackingItem(item.id, { bringers: ['a'] }),
       tickTripPackingItem(item.id, 'b', true), createTripExpense('trip', 'a', expense),
       editTripExpense(expense, expense), deleteTripListRow('expenses', expense),
     ]);
