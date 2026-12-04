@@ -346,6 +346,21 @@ it('returns to the saved quantity when a write fails and sends the next change',
   expect(editor.refresh).toHaveBeenCalledOnce();
 });
 
+it('writes the shown quantity again after a failed write the user had already tapped back from', async () => {
+  let fail!: (error: Error) => void;
+  mock.saveItem.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { fail = reject; })).mockResolvedValue(undefined);
+  const editor = quantityEditor();
+  editor.press('Increase quantity');
+  editor.press('Decrease quantity');
+  fail(new Error('Connection lost'));
+  await settle();
+  expect(editor.input().value).toBe('1');
+  // The reply was lost, so the server may hold 2 although the screen shows 1.
+  editor.input().onBlur();
+  await settle();
+  expect(mock.saveItem.mock.calls).toEqual([['coat', { quantity: 2 }], ['coat', { quantity: 1 }]]);
+});
+
 it('keeps a saved quantity when only the refresh fails', async () => {
   mock.saveItem.mockResolvedValue(undefined);
   const editor = quantityEditor();

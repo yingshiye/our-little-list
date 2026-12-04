@@ -254,8 +254,8 @@ export function QuantityField({ item, refresh }: { item: Item; refresh: () => Pr
       }
       notice.show();
     } catch (failure) {
-      // Nothing is retried until the next change.
-      unsure.current = wanted.current !== saved.current;
+      // Nothing is retried until the next change. A write that threw may still have reached the server.
+      unsure.current = !stored;
       wanted.current = saved.current;
       show(String(saved.current));
       setError(`${stored ? 'Quantity saved, but could not refresh the wish.' : 'Quantity not saved.'} ${saveErrorMessage(failure)}`);
