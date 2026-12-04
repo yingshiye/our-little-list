@@ -14,6 +14,7 @@ import { FocusError, useFeedback } from './components/Feedback';
 import { RouteScroll } from './components/RouteScroll';
 import { HomeBrand, SectionSidebar } from './components/SectionSidebar';
 import { TripListPage, TripRoute } from './components/Trips';
+import { HomeSpaces } from './components/Home';
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Try again.';
 function Logout() {
   const [error, setError] = useState('');
@@ -27,10 +28,10 @@ export function Login() {
     event.preventDefault(); setBusy(true); setError('');
     try { await signIn(email.trim(), password); } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
-  return <main className="paper narrow"><p className="eyebrow">a little space for two</p><h1>our little list</h1><p>Welcome back. Your notebook is waiting.</p>
+  return <main className="paper narrow login-page"><img className="login-logo" src="/logo.svg" alt="" width="88" height="88" /><h1>our little list</h1>
     <form onSubmit={submit}><label htmlFor="email">Email</label><input id="email" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
       <label htmlFor="password">Password</label><input id="password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
-      <button disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>{error && <FocusError message={error} />}</form></main>;
+      <button className="primary" disabled={busy}>{busy ? 'Logging in…' : 'Log in'}</button>{error && <FocusError message={error} />}</form></main>;
 }
 export function ProfileSetup() {
   const { state, setProfile } = useAuth(); const navigate = useNavigate();
@@ -53,15 +54,21 @@ export function ProfileSetup() {
       if (!state.profile) navigate('/profile', { replace: true, state: { profileSaved: true, fromChoice: true } });
       setProfile(profile); notice.show(); button.current?.focus({ preventScroll: true }); } catch (e) { setError(message(e)); } finally { setBusy(false); }
   }
-  return <main className="paper narrow">
-    {state.profile && <><SectionSidebar portrait={input} /><header className="wide-brand"><HomeBrand /></header></>}
-    <h1>{state.profile ? 'Your little portrait' : 'Make yourself at home'}</h1>
-    <div className="profile-portrait"><Avatar {...input} size={100} /></div>
+  const home = routeState?.fromChoice;
+  return <main className="paper narrow profile-page">
+    {state.profile && <><SectionSidebar portrait={input} /><header className="wide-brand"><HomeBrand /></header>
+      <button type="button" className="profile-back" onClick={() => navigate(home ? '/' : '/shopping')}>{home ? '← Home' : '← Shopping'}</button></>}
+    <div className="profile-head">
+      <div className="profile-portrait"><Avatar {...input} size={108} /></div>
+      {state.profile
+        ? <h1><span className="highlight" style={{ '--personal': input.color } as CSSProperties}>{input.display_name.trim() || 'Your name'}</span></h1>
+        : <h1>Make yourself at home</h1>}
+    </div>
     <form onSubmit={submit}><label htmlFor="name">Your name</label><input id="name" required maxLength={80} autoComplete="nickname" value={input.display_name} onChange={e => setInput({ ...input, display_name: e.target.value })} />
-      <fieldset><legend>Choose an animal</legend><div className="choices">{animals.map(animal => <button type="button" key={animal} aria-label={animal} aria-pressed={input.animal === animal} onClick={() => setInput({ ...input, animal, color: defaultColors[animal] })}><Avatar animal={animal} color={defaultColors[animal]} /></button>)}</div></fieldset>
-      <fieldset><legend>Your color</legend><div className="choices">{colors.map(color => <button className="swatch" type="button" key={color} aria-label={`Color ${color}`} aria-pressed={input.color === color} onClick={() => setInput({ ...input, color })}><span style={{ backgroundColor: color }}>{input.color === color ? '✓' : ''}</span></button>)}</div></fieldset>
-      <WritingControl busy={busy}><button ref={button} aria-disabled={busy} disabled={offline || !validateProfile(input)} aria-description={busy ? 'Saving…' : undefined}>Save profile</button></WritingControl>{notice.feedback}{error && <FocusError message={error} />}
-    </form>{state.profile && <button onClick={() => navigate(routeState?.fromChoice ? '/' : '/shopping')}>{routeState?.fromChoice ? 'Back to home' : 'Back to notebook'}</button>}<Logout /></main>;
+      <fieldset><legend>Animal</legend><div className="choices animal-picks">{animals.map(animal => <button type="button" key={animal} aria-label={animal} aria-pressed={input.animal === animal} onClick={() => setInput({ ...input, animal, color: defaultColors[animal] })}><Avatar animal={animal} color={defaultColors[animal]} /></button>)}</div></fieldset>
+      <fieldset><legend>Your color marks your pages, wishes and ticks</legend><div className="choices color-picks">{colors.map(color => <button className="swatch" type="button" key={color} aria-label={`Color ${color}`} aria-pressed={input.color === color} onClick={() => setInput({ ...input, color })}><span style={{ backgroundColor: color }}>{input.color === color ? '✓' : ''}</span></button>)}</div></fieldset>
+      <WritingControl busy={busy}><button ref={button} className="primary" aria-disabled={busy} disabled={offline || !validateProfile(input)} aria-description={busy ? 'Saving…' : undefined}>Save profile</button></WritingControl>{notice.feedback}{error && <FocusError message={error} />}
+    </form><div className="profile-logout"><Logout /></div></main>;
 }
 function NotebookTab({ to, children }: { to: string; children: ReactNode }) {
   return <NavLink to={to} end={to === '/shopping'}>{({ isActive }) => <>
@@ -74,13 +81,16 @@ function AccountMenu({ profile, fromChoice }: { profile: Profile; fromChoice?: b
     <Link to="/profile" state={fromChoice ? { fromChoice } : undefined}>Edit profile</Link><Logout />
   </div></details>;
 }
+function SectionSwitch() {
+  return <nav className="section-switch" aria-label="Switch section"><NavLink to="/shopping">Shopping</NavLink><NavLink to="/trips">Trips</NavLink></nav>;
+}
 function ChoicePage() {
   const { state } = useAuth();
   return <main className="paper narrow choice-page">
     <RouteScroll />
     <SectionSidebar fromChoice />
     <header><h1 className="brand"><img src="/logo.svg" alt="" width="36" height="36" />our little list</h1><AccountMenu profile={state.profile!} fromChoice /></header>
-    <nav className="choice-links" aria-label="Choose a space"><Link to="/shopping">Shopping</Link><Link to="/trips">Trips</Link></nav>
+    <HomeSpaces />
   </main>;
 }
 function Shopping() {
@@ -89,18 +99,31 @@ function Shopping() {
   const notebookOpened = useRef(false);
   if (!offline) notebookOpened.current = true;
   const profile = state.profile!; const partner = state.partner?.display_name ?? 'Partner';
-  const personal = useMatch('/shopping/partner') ? state.partner?.color ?? defaultColors.bear : profile.color;
-  return <><SectionSidebar /><div className="notebook" style={{ '--personal': personal } as CSSProperties}><header><HomeBrand /><AccountMenu profile={profile} /></header>
+  const partnerColor = state.partner?.color ?? defaultColors.bear;
+  const onMine = Boolean(useMatch('/shopping'));
+  const onPartner = Boolean(useMatch('/shopping/partner'));
+  const onTogether = Boolean(useMatch('/shopping/together'));
+  const page = useMatch('/shopping/items/:id') ? 'item' : onMine || onPartner || onTogether ? 'list' : 'form';
+  const colors = {
+    '--personal': onPartner ? partnerColor : profile.color,
+    // The Together tab belongs to both people.
+    ...onTogether && { '--bar': `linear-gradient(90deg, ${profile.color} 50%, ${partnerColor} 50%)` },
+  } as CSSProperties;
+  return <><SectionSidebar /><div className="notebook" data-page={page} style={colors}><header className="top-bar"><HomeBrand /><SectionSwitch /><AccountMenu profile={profile} /></header>
     <LayoutGroup><nav aria-label="Notebook pages"><NotebookTab to="/shopping">Mine</NotebookTab><NotebookTab to="/shopping/partner">{partner}</NotebookTab><NotebookTab to="/shopping/together">Together</NotebookTab></nav></LayoutGroup>
     <main className="paper">
-      {offline && <p>Shopping is unavailable offline.</p>}
+      {offline && <div className="offline-note"><p>Shopping needs a connection.</p><Link to="/trips">Go to Trips</Link></div>}
       {notebookOpened.current && <div className="shopping-content" hidden={offline}><Notebook /></div>}
     </main></div></>;
 }
 function TripsLayout() {
+  const { state: { profile } } = useAuth();
+  const onList = useMatch('/trips');
   return <>
     <SectionSidebar />
-    <header className="wide-brand trips-brand"><HomeBrand /></header>
+    {onList && profile
+      ? <header className="top-bar trips-brand"><HomeBrand /><SectionSwitch /><AccountMenu profile={profile} /></header>
+      : <header className="wide-brand trips-brand"><HomeBrand /></header>}
     <Outlet />
   </>;
 }

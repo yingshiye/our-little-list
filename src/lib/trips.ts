@@ -40,6 +40,11 @@ export function formatTripDates(trip: Trip) {
   return `${(sameYear ? shortDate : fullDate).format(start)} – ${fullDate.format(end)}`;
 }
 
+export function tripStartStub(date: string) {
+  const [month, day] = shortDate.format(dateValue(date)).split(' ');
+  return { month, day };
+}
+
 export function formatTripDay(date: string) {
   return dayDate.format(dateValue(date));
 }

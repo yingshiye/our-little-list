@@ -6,12 +6,14 @@ import { useOfflineTrips } from '../context/OfflineTripsContext';
 import { createTripPackingItem, createTripTodo, loadTripPartner, packingMigrationMessage, tickTripPackingItem, tickTripTodo } from '../lib/trip-lists-api';
 import { emptyTripLists, setPackingCheck, tripCosts, upsertTripRow, type TripLists } from '../lib/trip-lists';
 import { countTripItems, deleteTrip, loadTrip, type TripData } from '../lib/trips-api';
-import { formatTripDates, localDate, tripCountdown } from '../lib/trips';
+import { formatTripDates, localDate, tripCountdown, tripDayNumber, tripLength, tripStartStub } from '../lib/trips';
 import type { Trip, TripEntry } from '../lib/types';
 import { layout } from '../motion';
 import { Disclosure } from './Disclosure';
 import { FocusError, useFeedback } from './Feedback';
 import { RouteScroll } from './RouteScroll';
+import { twoPageQuery, useMediaQuery } from './screen';
+import { readTripView, rememberTripView, tripViews, type TripView } from './trips/tripView';
 import { TripDialog, TripEntryForm, TripForm, useTripWrite } from './trips/TripForms';
 import { TripStays, TripTimeline } from './trips/TripItinerary';
 import { TripBudget, TripCosts, TripListEditor, TripPacking, TripTodos, type ListEditor } from './trips/TripLists';
@@ -108,17 +110,23 @@ export function TripListPage({ userId }: { userId: string }) {
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
 
-  return <main className="paper trips-page">
+  // Trips still ahead come first, soonest at the top; finished ones follow, most recent first.
+  const upcoming = data?.filter(trip => trip.end_date >= today) ?? [];
+  const ordered = [...upcoming, ...(data?.filter(trip => trip.end_date < today).reverse() ?? [])];
+  const next = upcoming[0]?.id;
+  return <main className="paper trips-page trips-index">
     <RouteScroll />
-    <Link className="trip-back trip-home" to="/">← Home</Link>
-    <header className="trip-heading"><h1>Trips</h1>{!offline && <button className="primary" type="button" disabled={!data} onClick={() => { if (data && canWrite()) setCreating(true); }}>+ New trip</button>}</header>
+    <header className="trip-heading"><h1>Trips</h1>{!offline && <button className="primary" type="button" disabled={!data} onClick={() => { if (data && canWrite()) setCreating(true); }}>New trip</button>}</header>
     {!offline && <ReadStatus ready={data !== undefined} error={error} retry={reload} loading="Loading trips…" />}
     {data?.length === 0 && <p>No trips yet.</p>}
     {!!data?.length && <ul className="trip-list">
-      {data.map(trip => <li key={trip.id}><Link to={`/trips/${trip.id}`}>
-        <strong>{trip.name}</strong>
-        <span>{formatTripDates(trip)}</span>
-        <span>{tripCountdown(trip, today)}</span>
+      {ordered.map(trip => <li key={trip.id}><Link className="ticket" to={`/trips/${trip.id}`} data-past={trip.end_date < today || undefined}>
+        <span className="ticket-date" aria-hidden="true"><small>{tripStartStub(trip.start_date).month}</small><b>{tripStartStub(trip.start_date).day}</b></span>
+        <span className="ticket-body">
+          <strong>{trip.name}</strong>
+          <span>{formatTripDates(trip)}</span>
+          <span className={trip.id === next ? 'ticket-next' : undefined}>{tripCountdown(trip, today)}</span>
+        </span>
       </Link></li>)}
     </ul>}
     {creating && <TripForm userId={userId} onClose={() => setCreating(false)} onSaved={trip => {
@@ -137,9 +145,9 @@ function DeleteDialog({ title, message, action, disabled, onClose, onDelete }: {
     {message}
     {action.error && <FocusError message={action.error} />}
     <div className="confirmation-actions">
-      <button type="button" onClick={onClose} disabled={action.busy}>Cancel</button>
+      <button type="button" onClick={onClose} disabled={action.busy}>Keep it</button>
       <button className="danger" type="button" disabled={disabled || action.busy}
-        onClick={() => void action.run(onDelete)}>Confirm delete</button>
+        onClick={() => void action.run(onDelete)}>Delete trip</button>
     </div>
   </TripDialog>;
 }
@@ -177,13 +185,12 @@ type TripEditor =
   | { type: 'entry'; trip: Trip; entry?: TripEntry; day?: number | null; stay?: boolean }
   | { type: 'list'; list: ListEditor };
 
-const views = { plan: 'Plan', todos: 'To-do', packing: 'Packing' };
-type TripView = keyof typeof views;
-
-function TripTabs({ view, onChange }: { view: TripView; onChange: (view: TripView) => void }) {
+function TripTabs({ view, wide, onChange }: { view: TripView; wide: boolean; onChange: (view: TripView) => void }) {
+  // With two pages the plan has its own, so only the lists need tabs.
+  const keys = (Object.keys(tripViews) as TripView[]).filter(key => !wide || key !== 'plan');
   return <LayoutGroup><div className="trip-tabs" role="group" aria-label="Trip views">
-    {(Object.keys(views) as TripView[]).map(key => <button key={key} type="button" aria-pressed={view === key} onClick={() => onChange(key)}>
-      <span className="tab-label">{views[key]}</span>
+    {keys.map(key => <button key={key} type="button" aria-pressed={view === key} onClick={() => onChange(key)}>
+      <span className="tab-label">{tripViews[key]}</span>
       {view === key && <motion.span className="tab-underline" layoutId="trip-tab" transition={layout} aria-hidden="true" />}
     </button>)}
   </div></LayoutGroup>;
@@ -192,10 +199,17 @@ function TripTabs({ view, onChange }: { view: TripView; onChange: (view: TripVie
 export function TripPage({ id, userId }: { id: string; userId: string }) {
   const load = useCallback(() => loadTrip(id), [id]);
   const { feed, offline, error, reload, refreshOnOpen, apply, saved, shellReady, canWrite } = useOfflineTrips();
-  const { state: { partner } } = useAuth();
+  const { state: { partner, profile } } = useAuth();
   useEffect(refreshOnOpen, [refreshOnOpen]);
   const [editor, setEditor] = useState<TripEditor | null>(null);
-  const [view, setView] = useState<TripView>('plan');
+  const [chosenView, setView] = useState<TripView>(() => readTripView(id));
+  const wide = useMediaQuery(twoPageQuery);
+  const view: TripView = wide && chosenView === 'plan' ? 'todos' : chosenView;
+  const showPlan = wide || view === 'plan';
+  function changeView(next: TripView) {
+    setView(next);
+    rememberTripView(id, next);
+  }
   const [costsOpen, setCostsOpen] = useState(false);
   const today = useToday();
   const knownTrip = feed?.trips.find(trip => trip.id === id);
@@ -206,7 +220,10 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
     : detail ?? (offline ? history.data : feed && !knownTrip ? null : undefined);
   const findPartner = useCallback(() => loadTripPartner(userId), [userId]);
   const partnerLookup = useTripRead(!partner && !offline && view !== 'plan' ? findPartner : undefined, 'Could not load your partner.');
-  const people = { me: userId, partner: partner?.user_id ?? partnerLookup.data, partnerName: partner?.display_name || 'Partner' };
+  const people = {
+    me: userId, partner: partner?.user_id ?? partnerLookup.data, partnerName: partner?.display_name || 'Partner',
+    faces: { me: profile ?? undefined, partner: partner ?? undefined },
+  };
   const navigate = useNavigate();
   const notice = useFeedback();
   const close = () => setEditor(null);
@@ -254,13 +271,15 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
 
   const trip = data?.trip;
   const lists = data?.lists;
-  const summary = view === 'plan' && trip && lists ? tripCosts(data.entries, lists.expenses, trip.budget_usd) : undefined;
+  const summary = showPlan && trip && lists ? tripCosts(data.entries, lists.expenses, trip.budget_usd) : undefined;
   const onEdit = trip && !offline ? (entry: TripEntry) => { if (canWrite()) setEditor({ type: 'entry', trip, entry }); } : undefined;
   const onAddExpense = !offline ? () => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'expenses' } }); } : undefined;
   const savedForOffline = lists && shellReady && saved?.data.some(row => row.trip.id === id && row.lists);
-  return <main className="paper trips-page">
+  const today1 = trip ? tripDayNumber(trip, today) : 0;
+  const addDay = trip && today1 >= 1 && today1 <= tripLength(trip) ? today1 : 1;
+  return <main className="paper trips-page trip-detail" data-wide={wide || undefined}>
     <div className="trip-navigation">
-      <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link><Link className="trip-back trip-home" to="/">Home</Link></div>
+      <div className="trip-back-links"><Link className="trip-back" to="/trips">← Trips</Link></div>
       {trip && !offline && <Disclosure className="trip-settings" instant summary={() => <>
         <span aria-hidden="true">Edit</span><span className="visually-hidden">Trip settings</span>
       </>}>
@@ -270,7 +289,6 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
         </div>
       </Disclosure>}
     </div>
-    {data && <TripTabs view={view} onChange={setView} />}
     {!offline && <ReadStatus ready={data !== undefined} error={history.error || error} retry={history.error ? history.reload : reload} loading="Loading trip…" />}
     {!offline && data === null && <p>Trip not found. It may have been deleted.</p>}
     {data !== undefined && <RouteScroll />}
@@ -279,25 +297,34 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
         <header className="trip-overview-heading">
           <div className="trip-title">
             <h1>{trip.name}</h1>
-            <p className="trip-overview-meta">{formatTripDates(trip)}
-              {!offline && trip.end_date >= today && <> · <span className="trip-offline-ready">{savedForOffline ? '✓ Offline ready' : 'Not saved for offline'}</span></>}
+            <p className="trip-overview-meta"><span>{formatTripDates(trip)}{offline && ', view only'}</span>
+              {!offline && trip.end_date >= today && <span className="trip-offline-ready">{savedForOffline ? '✓ Offline ready' : 'Not saved for offline'}</span>}
             </p>
           </div>
           {summary && <TripBudget summary={summary} onCosts={() => setCostsOpen(true)} onAdd={onAddExpense} />}
         </header>
         {notice.feedback}
       </div>
+      <TripTabs view={view} wide={wide} onChange={changeView} />
+      <div className="trip-sheet">
       {!lists && (!offline || view !== 'plan') && (offline
         ? <p>These lists have yet to be saved on this device.</p>
         : <ReadStatus ready={false} error={packingMigrationMessage}
           retry={archived ? history.reload : reload} loading="" />)}
       {view !== 'plan' && partnerLookup.error && <ReadStatus ready={false} error={partnerLookup.error}
         retry={partnerLookup.reload} loading="" />}
-      <section className="trip-plan" aria-label="Plan" hidden={view !== 'plan'}>
-        <TripStays trip={trip} entries={data.entries} today={today} onEdit={onEdit}
-          onAdd={offline ? undefined : () => { if (canWrite()) setEditor({ type: 'entry', trip, stay: true }); }} />
-        <TripTimeline trip={trip} entries={data.entries} today={today} onEdit={onEdit} active={view === 'plan'}
-          onAdd={offline ? undefined : day => { if (canWrite()) setEditor({ type: 'entry', trip, day }); }} />
+      <section className="trip-plan" aria-label="Plan" hidden={!showPlan}>
+        {!offline && !data.entries.length ? <div className="trip-blank">
+          <h2>Nothing planned yet</h2>
+          <p>Start with where you will sleep.</p>
+          <button className="primary" type="button" onClick={() => { if (canWrite()) setEditor({ type: 'entry', trip, stay: true }); }}>Add a stay</button>
+          <button type="button" onClick={() => { if (canWrite()) setEditor({ type: 'entry', trip, day: addDay }); }}>Add to a day</button>
+        </div> : <>
+          <TripStays trip={trip} entries={data.entries} today={today} onEdit={onEdit}
+            onAdd={offline ? undefined : () => { if (canWrite()) setEditor({ type: 'entry', trip, stay: true }); }} />
+          <TripTimeline trip={trip} entries={data.entries} today={today} onEdit={onEdit} active={showPlan}
+            onAdd={offline ? undefined : day => { if (canWrite()) setEditor({ type: 'entry', trip, day }); }} />
+        </>}
       </section>
       {lists && <>
         <section aria-label="To-do" hidden={view !== 'todos'}>
@@ -325,6 +352,7 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
             onEdit={row => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'packing', row } }); }} />
         </section>
       </>}
+      </div>
       {summary && costsOpen && !editor && <TripCosts summary={summary} onClose={() => setCostsOpen(false)}
         onAdd={onAddExpense} onEntry={onEdit}
         onExpense={offline ? undefined : row => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'expenses', row } }); }} />}

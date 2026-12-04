@@ -7,6 +7,7 @@ import { Disclosure } from '../Disclosure';
 import { FocusError } from '../Feedback';
 import { WritingControl } from '../MotionFeedback';
 import { ConfirmDelete, linkInputProps, useWrite } from '../ShoppingForms';
+import { useKeyboardInset } from '../screen';
 
 export function useTripWrite(unsaved = false) {
   const { offline, canWrite, reportFailure } = useOfflineTrips();
@@ -26,9 +27,21 @@ export function TripDialog({ title, busy, onClose, children }: {
   const heading = useId();
   useEffect(() => {
     const element = dialog.current!;
+    // iOS scrolls the page behind the sheet to reveal the focused field, which leaves the sheet
+    // under the keyboard on a short page. Focus without scrolling and put the page back on close.
+    const view = element.ownerDocument?.defaultView;
+    const [x, y] = view ? [view.scrollX, view.scrollY] : [0, 0];
+    // Let the dialog itself take the opening focus, so the field is only ever focused without scrolling.
+    element.setAttribute?.('autofocus', '');
     element.showModal();
-    return () => element.close();
+    element.querySelector?.<HTMLElement>('input, select, textarea')?.focus({ preventScroll: true });
+    view?.scrollTo(x, y);
+    return () => {
+      element.close();
+      view?.scrollTo(x, y);
+    };
   }, []);
+  useKeyboardInset(dialog);
   return <dialog ref={dialog} className="trip-dialog paper" aria-labelledby={heading} onCancel={event => {
     event.preventDefault();
     if (!busy) onClose();
@@ -38,13 +51,13 @@ export function TripDialog({ title, busy, onClose, children }: {
   </dialog>;
 }
 
-export function TripFormActions({ busy, offline, onClose, error }: {
-  busy: boolean; offline: boolean; onClose: () => void; error: string;
+export function TripFormActions({ busy, offline, onClose, error, label = 'Save' }: {
+  busy: boolean; offline: boolean; onClose: () => void; error: string; label?: string;
 }) {
   return <>
     {error && <FocusError message={error} />}
-    <div className="actions">
-      <WritingControl busy={busy}><button className="primary" disabled={busy || offline}>Save</button></WritingControl>
+    <div className="actions sheet-actions">
+      <WritingControl busy={busy}><button className="primary" disabled={busy || offline}>{label}</button></WritingControl>
       <button type="button" disabled={busy} onClick={onClose}>Cancel</button>
     </div>
   </>;
@@ -83,7 +96,7 @@ export function TripForm({ trip, userId, onSaved, onClose }: {
         </div>
         <label className="field">Budget (USD)<input type="number" min="0" step="any" inputMode="decimal" value={budget} onChange={event => setBudget(event.target.value)} /></label>
       </fieldset>
-      <TripFormActions {...action} offline={offline} onClose={onClose} />
+      <TripFormActions {...action} offline={offline} onClose={onClose} label={trip ? 'Save trip' : 'Create trip'} />
     </form>
   </TripDialog>;
 }
@@ -154,7 +167,8 @@ export function TripEntryForm({ trip, userId, entry, day = null, stay = false, o
     });
   }
 
-  const heading = isStay ? entry ? 'Edit stay' : 'Add stay' : entry ? 'Edit entry' : 'Add entry';
+  const heading = isStay ? entry ? 'Edit stay' : 'Add stay' : entry ? 'Edit entry' : 'Add to the plan';
+  const saveLabel = `${entry ? 'Save' : 'Add'} ${isStay ? 'stay' : 'entry'}`;
   return <TripDialog title={heading} busy={action.busy} onClose={onClose}>
     <form onSubmit={submit}>
       <fieldset className="trip-fields" disabled={action.busy}>
@@ -169,7 +183,7 @@ export function TripEntryForm({ trip, userId, entry, day = null, stay = false, o
           <label className="field">Link<input {...linkInputProps} inputMode="url" value={link} onChange={event => setLink(event.target.value)} /></label>
         </Disclosure>
       </fieldset>
-      <TripFormActions {...action} offline={offline} onClose={onClose} />
+      <TripFormActions {...action} offline={offline} onClose={onClose} label={saveLabel} />
       {entry && onDeleted && <div className="trip-entry-delete">
         <ConfirmDelete label={isStay ? 'stay' : 'entry'} busy={action.busy} disabled={offline} onDelete={() => void action.run(async () => {
           if (!canWrite()) throw new Error('No connection.');

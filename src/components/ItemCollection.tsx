@@ -194,38 +194,40 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
         <button type="button" aria-pressed={view === 'cards'} onClick={() => changePreferences({ view: 'cards' })}>Cards</button>
         <button type="button" aria-pressed={view === 'table'} onClick={() => changePreferences({ view: 'table' })}>Table</button>
       </div>
-      <div className="collection-sort">
-        <label><span className="visually-hidden">Sort by</span><select value={sort} onChange={e => {
-          const sort = e.target.value as SortKey;
-          changePreferences({ sort, direction: sort === 'added' || sort === 'updated' ? 'desc' : 'asc' });
-        }}>{sortKeys.map(key => <option key={key} value={key}>{sortLabels[key]}</option>)}</select></label>
-        <button type="button" className="sort-direction" aria-label={direction === 'asc' ? 'Sort ascending' : 'Sort descending'}
-          aria-pressed={direction === 'asc'} onClick={() => changePreferences({ direction: direction === 'asc' ? 'desc' : 'asc' })}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            <path d={direction === 'asc' ? 'M10 16V4M5 9l5-5 5 5' : 'M10 4v12M5 11l5 5 5-5'} />
-          </svg>
-        </button>
-      </div>
+      <details className="disclosure sort-filter"><summary>
+        Sort and filter {items.length > 0 && <span className="collection-count">{visibleCount} of {items.length}</span>}
+      </summary><div className="sort-filter-panel">
+        <div className="collection-sort">
+          <label><span className="visually-hidden">Sort by</span><select value={sort} onChange={e => {
+            const sort = e.target.value as SortKey;
+            changePreferences({ sort, direction: sort === 'added' || sort === 'updated' ? 'desc' : 'asc' });
+          }}>{sortKeys.map(key => <option key={key} value={key}>{sortLabels[key]}</option>)}</select></label>
+          <button type="button" className="sort-direction" aria-label={direction === 'asc' ? 'Sort ascending' : 'Sort descending'}
+            aria-pressed={direction === 'asc'} onClick={() => changePreferences({ direction: direction === 'asc' ? 'desc' : 'asc' })}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d={direction === 'asc' ? 'M10 16V4M5 9l5-5 5 5' : 'M10 4v12M5 11l5 5 5-5'} />
+            </svg>
+          </button>
+        </div>
+        {items.length > 0 && <div className="collection-filters">
+          <fieldset><legend>Status</legend>
+            {(Object.keys(statuses) as Item['status'][]).map(status => <button type="button" key={status}
+              aria-pressed={filters.statuses?.includes(status) ?? false}
+              onClick={() => setFilters({ ...filters, statuses: toggle(filters.statuses ?? [], status) })}>{statuses[status]}</button>)}
+          </fieldset>
+          <fieldset><legend>Priority</legend>
+            {(Object.keys(priorities) as Item['priority'][]).map(priority => <button type="button" key={priority}
+              aria-pressed={filters.priorities?.includes(priority) ?? false}
+              onClick={() => setFilters({ ...filters, priorities: toggle(filters.priorities ?? [], priority) })}>{priorities[priority]}</button>)}
+          </fieldset>
+          {owners && <fieldset><legend>Owner</legend>
+            <button type="button" aria-pressed={!filters.ownerId} onClick={() => setFilters({ ...filters, ownerId: undefined })}>All</button>
+            <button type="button" aria-pressed={filters.ownerId === owners.me.user_id} onClick={() => setFilters({ ...filters, ownerId: owners.me.user_id })}>Me</button>
+            <button type="button" disabled={!owners.partner.user_id} aria-pressed={filters.ownerId === owners.partner.user_id} onClick={() => setFilters({ ...filters, ownerId: owners.partner.user_id })}>{owners.partner.display_name}</button>
+          </fieldset>}
+        </div>}
+      </div></details>
     </div>
-    {items.length > 0 && <details className="disclosure filter-disclosure"><summary>
-      Filters <span className="collection-count">{visibleCount} of {items.length}</span>
-    </summary><div className="collection-filters">
-      <fieldset><legend>Status</legend>
-        {(Object.keys(statuses) as Item['status'][]).map(status => <button type="button" key={status}
-          aria-pressed={filters.statuses?.includes(status) ?? false}
-          onClick={() => setFilters({ ...filters, statuses: toggle(filters.statuses ?? [], status) })}>{statuses[status]}</button>)}
-      </fieldset>
-      <fieldset><legend>Priority</legend>
-        {(Object.keys(priorities) as Item['priority'][]).map(priority => <button type="button" key={priority}
-          aria-pressed={filters.priorities?.includes(priority) ?? false}
-          onClick={() => setFilters({ ...filters, priorities: toggle(filters.priorities ?? [], priority) })}>{priorities[priority]}</button>)}
-      </fieldset>
-      {owners && <fieldset><legend>Owner</legend>
-        <button type="button" aria-pressed={!filters.ownerId} onClick={() => setFilters({ ...filters, ownerId: undefined })}>All</button>
-        <button type="button" aria-pressed={filters.ownerId === owners.me.user_id} onClick={() => setFilters({ ...filters, ownerId: owners.me.user_id })}>Me</button>
-        <button type="button" disabled={!owners.partner.user_id} aria-pressed={filters.ownerId === owners.partner.user_id} onClick={() => setFilters({ ...filters, ownerId: owners.partner.user_id })}>{owners.partner.display_name}</button>
-      </fieldset>}
-    </div></details>}
     <div className="collection-stage">
       <AnimatePresence mode="wait">
         <CollectionView key={view} startVisible={Boolean(departing)}>{first => view === 'cards' ? (
@@ -234,7 +236,9 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
               {visible.map(({ item, photo, price }, index) => (
                 <WishSlot key={item.id} departing={item.id === departing?.item.id}
                   startVisible={first && Boolean(departing)} delay={first ? stagger(index) : 0}>
-                  <article className="wish-card" ref={node => revealAdded(node, item.id)} title={item.name}>
+                  <article className="wish-card" ref={node => revealAdded(node, item.id)} title={item.name}
+                    data-column={owners && (item.owner_id === owners.me.user_id ? 'me' : 'partner')}
+                    style={owners && { '--who': (item.owner_id === owners.me.user_id ? owners.me : owners.partner).color } as CSSProperties}>
                     {photo ? thumbnail(photo, 400, 300) : <WishInitial id={item.id} name={item.name} />}
                     <div className="wish-card-copy">
                       <strong><Link className="wish-card-link" state={{ from }} to={`/shopping/items/${item.id}`}><span>{item.name}</span></Link></strong>
@@ -281,7 +285,7 @@ export function ItemCollection({ items, options, photos, list, storageKey, empty
       </AnimatePresence>
     </div>
     {!items.length ? <div className="collection-empty">{guide ? <ol className="wish-guide">
-      <li><Icon kind="add" /><Link to="/#quick-add">Add a wish</Link></li>
+      <li><Icon kind="add" /><Link to="/shopping#quick-add">Add a wish</Link></li>
       <li><Icon kind="store" /><span><strong>Add where to buy</strong> · Save a link and a price.</span></li>
       <li><Icon kind="talk" /><span><strong>Talk about it</strong> · Leave a note or a reaction.</span></li>
     </ol> : <p>{emptyMessage}</p>}</div> : !visibleCount ? <div>

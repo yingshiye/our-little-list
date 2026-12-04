@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AccountGuard } from './App';
 import { TripListPage, TripPage, TripRoute } from './components/Trips';
 import { TripEntryForm, TripForm } from './components/trips/TripForms';
-import { TripCheck, TripListEditor, TripPacking, TripQuickAdd } from './components/trips/TripLists';
+import { Choices, TripCheck, TripListEditor, TripPacking, TripQuickAdd } from './components/trips/TripLists';
 import * as offlineTrips from './context/OfflineTripsContext';
 import { OfflineTripsProvider, useOfflineTrips } from './context/OfflineTripsContext';
 import { signOut } from './lib/account';
@@ -476,7 +476,7 @@ it('opens a cached trip and its stay from a cold offline launch', () => {
   expect(html).toMatch(/type="checkbox" aria-label="Boots · Me" disabled="" checked=""/);
   expect(html).toContain('<div class="trip-row-name">Boots</div>');
   expect(html).not.toMatch(/\+ Add|Trip settings|>Edit<|Offline ready|Log in/);
-  expect(authView('/shopping').html).toContain('Shopping is unavailable offline.');
+  expect(authView('/shopping').html).toContain('Shopping needs a connection.');
   expect(mocks.listTrips).not.toHaveBeenCalled();
 });
 
@@ -642,7 +642,7 @@ it('highlights Trips on a trip detail and keeps Shopping available offline', () 
   expect(sidebar).toMatch(/<a class="" href="\/shopping"[^>]*>Shopping<\/a>/);
   const shopping = authView('/shopping').html;
   expect(shopping).toMatch(/<a aria-current="page" class="active" href="\/shopping"[^>]*>Shopping<\/a>/);
-  expect(shopping).toContain('Shopping is unavailable offline.');
+  expect(shopping).toContain('Shopping needs a connection.');
 });
 
 it('prefetches all unfinished trips with their lists from home, then replaces a slow cached read', async () => {
@@ -716,10 +716,10 @@ it('prefills the active bringers and saves each packing field independently', as
   }
   const view = () => renderToStaticMarkup(<Editor />);
   const setName = (value: string) => findElement<ComponentProps<'input'>>(tree, 'input').onChange!({ target: { value } } as never);
-  const select = (value: string) => findElement<ComponentProps<'select'>>(tree, 'select').onChange!({ target: { value } } as never);
+  const select = (value: string) => findElement<ComponentProps<typeof Choices>>(tree, Choices).onChange(value);
   const submit = () => findElement<ComponentProps<'form'>>(tree, 'form').onSubmit!({ preventDefault: vi.fn() } as never);
 
-  expect(view()).toContain('<option value="me" selected="">Me</option>');
+  expect(view()).toContain('<button type="button" aria-pressed="true">Me</button>');
   setName('Hiking boots');
   view();
   mocks.editPacking.mockResolvedValueOnce({ data: { ...row, name: 'Hiking boots' }, error: null });
@@ -889,13 +889,14 @@ it('accepts five quick adds while saves are in flight, and keeps both a failed n
   type('Socks');
   pending.get('Sunscreen')!.reject(new Error('Save failed'));
   await flush();
-  expect(view()).toContain('Sunscreen · Not saved.');
+  expect(view()).toContain('<b>Sunscreen</b><small>Not saved. Try again.</small>');
   expect(input().value).toBe('Socks');
   submit();
   pending.get('Socks')!.reject(new Error('Save failed'));
   await flush();
-  expect(view()).toContain('Not saved. Try again.');
-  expect(input().value).toBe('Socks');
+  expect(view()).toContain('<b>Socks</b><small>Not saved. Try again.</small>');
+  expect(view()).toContain('<b>Sunscreen</b>');
+  expect(input().value).toBe('');
 });
 
 it('ignores Enter during IME composition, including Safari’s key code 229', () => {
@@ -1073,7 +1074,7 @@ it('shows the connection failure inside the trip editor, keeps the draft, and le
   const offline = view();
   expect(offline).toMatch(/<dialog[^>]*>[\s\S]*No connection\. Change not saved\.[\s\S]*<\/dialog>/);
   expect(offline).toContain('value="Cabin weekend"');
-  expect(offline).toMatch(/<button[^>]*disabled=""[^>]*>Save<\/button>/);
+  expect(offline).toMatch(/<button[^>]*disabled=""[^>]*>Save trip<\/button>/);
   expect(onSaved).not.toHaveBeenCalled();
 
   await vi.advanceTimersByTimeAsync(15_000);
@@ -1127,7 +1128,7 @@ it.each(['/shopping', '/profile'])('keeps %s available while only Trips is slow'
   function expectAvailable(html: string) {
     if (pathname === '/shopping') {
       expect(html).toContain('Loading wishes…');
-      expect(html).not.toContain('Shopping is unavailable offline.');
+      expect(html).not.toContain('Shopping needs a connection.');
     } else {
       expect(html).toMatch(/<button(?:(?! disabled=)[^>])*>Save profile<\/button>/);
     }

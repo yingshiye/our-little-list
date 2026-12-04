@@ -41,7 +41,7 @@ it('puts the viewer first, leaves non-bringer cells empty, and makes the offline
     { member_id: 'a', checked: true }, { member_id: 'b', checked: true, bringing: false },
   ] }];
   const online = renderToStaticMarkup(<TripPacking rows={rows} people={{ me: 'b', partner: 'a', partnerName: 'Alex' }} disabled={false} {...actions} />);
-  expect(online).toMatch(/<th scope="col">Me<\/th><th scope="col">Alex<\/th>/);
+  expect(online).toMatch(/<th scope="col"><span>Me<\/span><small>0 of 0<\/small><\/th><th scope="col"><span>Alex<\/span><small>1 of 1<\/small><\/th>/);
   expect(online).toMatch(/<td><\/td><td><label[^>]*><input type="checkbox" aria-label="Boots · Alex" checked=""/);
   expect(online.match(/type="checkbox"/g)).toHaveLength(1);
 
@@ -54,11 +54,10 @@ it('keeps the current bringer selected while the partner is unavailable', () => 
   const row = { ...shared, name: 'Boots', checks: [{ member_id: 'b', checked: true, bringing: true }] };
   const markup = renderToStaticMarkup(<TripListEditor editor={{ kind: 'packing', row }} tripId="trip"
     people={{ me: 'a', partnerName: 'Partner' }} onClose={vi.fn()} onSaved={vi.fn()} onDeleted={vi.fn()} />);
-  expect(markup).toContain('Who brings it<select>');
-  expect(markup).toContain('<option value="both" disabled="">Both</option>');
-  expect(markup).toContain('<option value="me">Me</option>');
-  expect(markup).toContain('<option value="partner" disabled="" selected="">Partner</option>');
-  expect(markup.match(/<option /g)).toHaveLength(3);
+  expect(markup).toContain('role="group" aria-label="Who brings it"');
+  expect(markup).toContain('<button type="button" aria-pressed="false" disabled="">Both</button>');
+  expect(markup).toContain('<button type="button" aria-pressed="false">Me</button>');
+  expect(markup).toContain('<button type="button" aria-pressed="true" disabled="">Partner</button>');
 });
 
 it('sorts unfinished to-dos above completed ones and labels the assignee relative to the viewer', () => {

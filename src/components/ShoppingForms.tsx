@@ -8,6 +8,7 @@ import { shippingDraftPatch } from '../lib/money';
 import { uploadPhoto } from '../lib/photos';
 import { createList, deleteList, emptyOption, errorMessage, quickAdd, rollBackQuickAdd, saveBudget, saveErrorMessage, saveItem, saveList, saveOption, type OptionInput } from '../lib/shopping';
 import { Segments } from './Segments';
+import { useKeyboardInset } from './screen';
 import { detectStore, extractShare, formatStoreShipping, latestStoreOption, prefillStore, storeNames } from '../lib/stores';
 export function useWrite(formatError?: (error: unknown) => string | undefined) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -59,8 +60,8 @@ export function ConfirmDelete({ label, buttonLabel, busy, disabled, onDelete }: 
   return confirm ? <div ref={revealConfirmation} className="confirmation" role="group" aria-label={`Confirm ${label}`}>
     <p>Delete {label}?{!compact && ' This cannot be undone.'}</p>
     <div className="confirmation-actions">
-      <button type="button" className="danger" aria-label="Confirm delete" disabled={busy || disabled} onClick={onDelete}>{compact ? 'Delete' : 'Confirm delete'}</button>
       <button type="button" disabled={busy} onClick={() => setConfirm(false)}>Keep it</button>
+      <button type="button" className="danger" aria-label="Confirm delete" disabled={busy || disabled} onClick={onDelete}>{compact ? 'Delete' : 'Confirm delete'}</button>
     </div>
   </div> : <button type="button" className="danger" aria-label={buttonLabel?.startsWith('Remove') ? `Remove ${label}` : `Delete ${label}`} disabled={busy || disabled} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
 }
@@ -90,10 +91,10 @@ export function ActivityForm({ list, activities, budget, userId, defaultFx, show
   }
   return <section className="activity-settings"><h1>{list ? 'Activity settings' : activities.length ? 'New activity' : 'Start your first activity'}</h1><form onSubmit={submit}>
     <Field label="Activity name"><input name="name" required placeholder="e.g. Black Friday 2026" defaultValue={list?.name ?? ''} /></Field>
+    <Field label="My budget (USD)"><Amount name="budget" value={budget?.amount_usd} required /></Field>
+    <Field label="Default tax rate (%)"><Amount name="tax" value={list?.default_tax_rate ?? 8} max={30} required /></Field>
     <Field label="1 USD = ? CNY"><input name="fx" type="number" inputMode="decimal" min="0" step="any" required defaultValue={list?.fx_cny_per_usd ?? defaultFx ?? ''} /></Field>
     <p className="hint">Enter the rate yourself, e.g. from your bank app. A slightly lower number keeps CNY items on the safe side.</p>
-    <Field label="Default tax rate (%)"><Amount name="tax" value={list?.default_tax_rate ?? 8} max={30} required /></Field>
-    <Field label="My budget (USD)"><Amount name="budget" value={budget?.amount_usd} required /></Field>
     {showForwarding && <fieldset><legend>Shipping from China</legend><Field label="Shipping amount"><Amount name="forwarding" value={budget?.forwarding_amount} /></Field><Field label="Shipping currency"><CurrencySelect name="forwardingCurrency" value={budget?.forwarding_currency} /></Field><label className="checkbox"><input type="checkbox" name="paid" defaultChecked={budget?.forwarding_paid} /> Already paid</label></fieldset>}
     <div className="activity-save">
       <WritingControl busy={w.busy}><button type="submit" className="primary" aria-disabled={w.busy} aria-description={w.busy ? 'Saving…' : undefined}>{list ? 'Save settings' : 'Create activity'}</button></WritingControl>
@@ -101,26 +102,57 @@ export function ActivityForm({ list, activities, budget, userId, defaultFx, show
     </div>
   </form>{list?.created_by === userId && <ConfirmDelete label="activity" busy={w.busy} onDelete={() => { void w.run(async () => { await deleteList(list.id); await onDeleted?.(); }); }} />}{w.error && <FocusError message={w.error} />}</section>;
 }
+// Only a pasted or typed address opens the details sheet; a name such as "St.Ives" stays a name.
+function looksLikeLink(text: string) {
+  return /https?:\/\/|^\s*www\.|^\s*[^\s/]+\.[a-z]{2,}\/\S*\s*$/i.test(text) && Boolean(extractShare(text).url);
+}
 export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string; userId: string; onAdded?: (id: string) => void; refresh: () => Promise<void> }) {
   const [url, setUrl] = useState(''), [price, setPrice] = useState(''), [currency, setCurrency] = useState<Currency>('USD'); const w = useWrite();
+  const [details, setDetails] = useState(false), [title, setTitle] = useState('');
   const notice = useFeedback();
   const nameInput = useRef<HTMLInputElement>(null);
   const committed = useRef<{ id: string; needsRollback: boolean } | null>(null);
   const [file, setFile] = useState<File>();
   const photoInput = useRef<HTMLInputElement>(null);
+  const detailsButton = useRef<HTMLButtonElement>(null);
+  const dock = useRef<HTMLElement>(null);
   const locked = w.busy || Boolean(committed.current && !committed.current.needsRollback);
-  function link(text: string) {
+  // Keep the bar above the iOS keyboard.
+  useKeyboardInset(dock);
+  function link(text: string, typed = title) {
     const share = extractShare(text);
     setUrl(text);
     if (!share.url) return;
     setCurrency(detectStore(share.url).currency);
-    const field = nameInput.current;
-    if (field && !field.value.trim() && share.name) field.value = share.name;
+    if (!typed.trim() && share.name) setTitle(share.name);
+  }
+  function openDetails(shared = '') {
+    w.clearError();
+    notice.clear();
+    const typed = nameInput.current?.value ?? '';
+    setTitle(typed);
+    if (shared) link(shared, typed);
+    setDetails(true);
+  }
+  function reset() {
+    if (photoInput.current) photoInput.current.value = '';
+    setFile(undefined); setUrl(''); setPrice(''); setCurrency('USD'); setTitle('');
+    setDetails(false);
+  }
+  function cancel() {
+    const pending = committed.current;
+    if (pending && !pending.needsRollback) {
+      // The wish is already saved; only the list still needs reading.
+      committed.current = null;
+      void refresh().catch(() => {});
+    }
+    w.clearError();
+    reset();
   }
   function save() {
     void w.run(async () => {
       notice.clear();
-      const name = nameInput.current?.value.trim() ?? '';
+      const name = (details ? title : nameInput.current?.value ?? '').trim();
       if (!name) throw new Error('Enter an item name.');
       const productUrl = extractShare(url).url;
       if (url.trim() && !productUrl) throw new Error('Enter an http(s) product link.');
@@ -151,17 +183,38 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
       const { id } = committed.current;
       await refresh();
       committed.current = null;
-      if (photoInput.current) photoInput.current.value = '';
       if (nameInput.current) nameInput.current.value = '';
-      setFile(undefined); setUrl(''); setPrice(''); setCurrency('USD');
+      reset();
       onAdded?.(id);
       notice.show(`Added "${Array.from(name).slice(0, 30).join('')}"`);
     });
   }
-  return <section className="quick-add" id="quick-add" tabIndex={-1}><h2>Catch a wish</h2>
-    <form onSubmit={event => { event.preventDefault(); save(); }}>
-      <Field label="Item name"><input name="wish-name" ref={nameInput} required disabled={locked} /></Field>
+  return <section ref={dock} className="quick-add" id="quick-add" aria-label="Add a wish" tabIndex={-1}>
+    {notice.feedback}
+    {!details && w.error && <FocusError message={w.error} />}
+    <form className="quick-add-bar" onSubmit={event => {
+      event.preventDefault();
+      const field = nameInput.current;
+      if (field && looksLikeLink(field.value)) {
+        const shared = field.value;
+        field.value = '';
+        openDetails(shared);
+      } else save();
+    }}>
+      <button ref={detailsButton} type="button" className="quick-add-more" aria-label="Add with details" disabled={w.busy} onClick={() => openDetails()}>+</button>
+      <input name="wish-name" ref={nameInput} aria-label="Wish name" placeholder="Name or link" autoComplete="off" required disabled={locked}
+        onPaste={event => {
+          const text = event.clipboardData.getData('text');
+          if (!looksLikeLink(text)) return;
+          event.preventDefault();
+          openDetails(text);
+        }} />
+      <WritingControl busy={w.busy}><button type="submit" className="primary" disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add</button></WritingControl>
+    </form>
+    {details && <QuickEditSheet title="Add a wish" saveLabel="Add wish" trigger={detailsButton} initialFocus='[name="wish-title"]'
+      busy={w.busy} error={w.error} onClose={cancel} onSubmit={save}>
       <Field label="Product link or share text (optional)"><input {...linkInputProps} value={url} disabled={locked} onChange={e => link(e.target.value)} /></Field>
+      <Field label="Name"><input name="wish-title" value={title} required disabled={locked} onChange={e => setTitle(e.target.value)} /></Field>
       <div className="form-row">
         <Field label="Price (optional)"><input type="number" inputMode="decimal" min="0" step="any" value={price} disabled={locked} onChange={e => setPrice(e.target.value)} /></Field>
         <Field label="Currency"><select value={currency} disabled={locked} onChange={e => setCurrency(e.target.value as Currency)}><option>USD</option><option>CNY</option></select></Field>
@@ -172,9 +225,7 @@ export function QuickAdd({ listId, userId, refresh, onAdded }: { listId: string;
         <button type="button" disabled={locked} onClick={() => photoInput.current?.click()}>{file ? 'Change photo' : 'Add photo (optional)'}</button>
         {file && <span className="hint photo-name">{file.name}</span>}
       </div>
-      <WritingControl busy={w.busy}><button disabled={w.busy} aria-description={w.busy ? 'Adding…' : undefined}>Add item</button></WritingControl>{notice.feedback}
-      {w.error && <><FocusError message={w.error} />{file && <button type="submit">Retry</button>}</>}
-    </form>
+    </QuickEditSheet>}
   </section>;
 }
 

@@ -135,7 +135,7 @@ it('focuses the wish name as the disclosure opens and saves every character type
   const input = { value: '', focus: vi.fn(), scrollIntoView: vi.fn() };
   name.ref.current = input;
   const outer = mount(() => FocusableDisclosure({
-    focusOnOpen: '[name="wish-name"]', summary: open => open ? 'Close' : '+ Add a wish', children: form,
+    focusOnOpen: '[name="wish-name"]', summary: open => open ? 'Close' : 'Add', children: form,
   }));
   const wrapper = find<{ children: ReactNode; ref: { current: unknown }; onClick?: (event: unknown) => void }>(outer, 'div')!;
   const disclosure = wrapper.children;
@@ -174,10 +174,25 @@ it.each([false, true])('keeps the quick-add draft and photo and retries successf
     return QuickAdd({ listId: 'activity', userId: 'owner', refresh });
   };
 
-  const initial = render();
-  const name = find<{ name: string; ref: { current: unknown } }>(initial, 'input', props => props.name === 'wish-name');
+  const name = find<{ name: string; ref: { current: unknown } }>(render(), 'input', props => props.name === 'wish-name');
   const draft = { value: 'Coat' };
   name!.ref.current = draft;
+  find<{ 'aria-label': string; onClick: () => void }>(render(), 'button', props => props['aria-label'] === 'Add with details')!.onClick();
+  const initial = render();
+  const sheet = () => {
+    let found: { onSubmit: () => void; error: string } | undefined;
+    const visit = (tree: ReactNode) => {
+      for (const child of Children.toArray(tree)) {
+        if (!isValidElement<{ children?: ReactNode }>(child)) continue;
+        if (child.type === QuickEditSheet) found = child.props as unknown as typeof found;
+        else visit(child.props.children);
+      }
+    };
+    visit(render());
+    return found;
+  };
+  const sheetTitle = () => find<{ name: string; value: string }>(render(), 'input', props => props.name === 'wish-title');
+  expect(sheetTitle()?.value).toBe('Coat');
 
   const picker = find<{ type: string; accept: string; multiple?: boolean; ref: { current: unknown }; onChange: (event: unknown) => void }>(
     initial, 'input', props => props.type === 'file',
@@ -189,11 +204,9 @@ it.each([false, true])('keeps the quick-add draft and photo and retries successf
   picker!.ref.current = input;
   picker!.onChange({ currentTarget: input });
 
-  const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!;
-  const event = { preventDefault: vi.fn() } as unknown as FormEvent;
-  onSubmit(event);
-  onSubmit(event);
-  await vi.waitFor(() => expect(renderToStaticMarkup(render())).toContain(delayed
+  sheet()!.onSubmit();
+  sheet()!.onSubmit();
+  await vi.waitFor(() => expect(sheet()!.error).toContain(delayed
     ? 'Could not upload the photo or undo the add.'
     : 'Could not upload the photo.'));
 
@@ -203,20 +216,44 @@ it.each([false, true])('keeps the quick-add draft and photo and retries successf
   expect(removeItem).toHaveBeenCalledExactlyOnceWith('id', 'new-item');
   expect(refresh).not.toHaveBeenCalled();
   expect(input.value).toBe('coat.png');
+  expect(sheetTitle()?.value).toBe('Coat');
   expect(draft.value).toBe('Coat');
-  expect(renderToStaticMarkup(render())).toContain('You appear to be offline.');
+  expect(sheet()!.error).toContain('You appear to be offline.');
 
   online.onLine = true;
-  expect(find<{ type: string; children: string }>(render(), 'button', props => props.children === 'Retry')?.type).toBe('submit');
-  find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!.onSubmit(event);
+  sheet()!.onSubmit();
   await vi.waitFor(() => expect(renderToStaticMarkup(render())).toContain('Added &quot;Coat&quot;'));
   expect(mock.insert).toHaveBeenCalledTimes(2);
   expect(removeItem).toHaveBeenCalledTimes(delayed ? 2 : 1);
   expect(removeItem.mock.invocationCallOrder.at(-1)).toBeLessThan(mock.insert.mock.invocationCallOrder[1]);
   expect(mock.upload).toHaveBeenLastCalledWith({ ownerId: 'owner', itemId: 'new-item', file });
   expect(refresh).toHaveBeenCalledOnce();
-  expect(input.value).toBe('');
+  expect(sheet()).toBeUndefined();
   expect(draft.value).toBe('');
+});
+
+it('opens the details sheet for a pasted link and prefills it, but saves a plain name at once', async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const render = () => {
+    mock.stateIndex = mock.refIndex = 0;
+    return QuickAdd({ listId: 'activity', userId: 'owner', refresh });
+  };
+  const bar = () => find<{ name: string; ref: { current: unknown }; onPaste: (event: unknown) => void }>(render(), 'input', props => props.name === 'wish-name')!;
+  bar().ref.current = { value: '' };
+  const paste = (text: string) => {
+    const event = { clipboardData: { getData: () => text }, preventDefault: vi.fn() };
+    bar().onPaste(event);
+    return event;
+  };
+
+  expect(paste('St.Ives lotion').preventDefault).not.toHaveBeenCalled();
+  expect(find<{ name: string }>(render(), 'input', props => props.name === 'wish-title')).toBeUndefined();
+  expect(paste('Headphones https://www.amazon.com/dp/1').preventDefault).toHaveBeenCalledOnce();
+  expect(find<{ name: string; value: string }>(render(), 'input', props => props.name === 'wish-title')!.value).toBe('Headphones');
+  const markup = renderToStaticMarkup(render());
+  expect(markup).toContain('value="Headphones https://www.amazon.com/dp/1"');
+  expect(markup).toContain('Add wish');
+  expect(mock.insert).not.toHaveBeenCalled();
 });
 
 it('confirms successful activity settings saves for three seconds and reports save failures', async () => {

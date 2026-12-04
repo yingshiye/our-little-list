@@ -122,24 +122,24 @@ export function TripTimeline({ trip, entries, today, onAdd, onEdit, active = tru
       const key = group.day ?? 'unscheduled';
       const open = manual[key] ?? autoExpanded.includes(index);
       const contentId = `${id}-${key}`;
-      return <section className="trip-day" key={key} data-trip-day>
+      return <section className="trip-day" key={key} data-trip-day data-open={open || undefined}>
         <h2 data-day-header><button type="button" aria-expanded={open} aria-controls={contentId}
           onClick={() => setManual(previous => ({ ...previous, [key]: !open }))}>
-          <span>{group.date ? `Day ${group.day} · ${formatTripDay(group.date)}` : 'Not scheduled yet'}</span>
-          <span className="trip-day-count" aria-hidden="true">{!open && group.entries.length > 0 ? `${group.entries.length} ` : ''}{open ? '▴' : '▾'}</span>
+          <span className="trip-day-name">{group.date ? `Day ${group.day} · ${formatTripDay(group.date)}` : 'Not scheduled yet'}</span>
+          <span className="trip-day-count" aria-hidden="true">{open ? 'Hide' : group.entries.length ? `${group.entries.length} ${group.entries.length === 1 ? 'plan' : 'plans'}` : 'Show'}</span>
         </button></h2>
         <div className="trip-day-panel" id={contentId} data-collapsed={open ? undefined : true} inert={!open} aria-hidden={!open}>
           <div className="trip-day-body" data-day-body>
-            <div className="trip-day-tools actions">
-              {onAdd && <button type="button" onClick={() => onAdd(group.day)} aria-label={group.day ? `Add to Day ${group.day}` : 'Add an unscheduled entry'}>+ Add</button>}
-              <MapsLink href={dayRoute(group)}>Route</MapsLink>
-            </div>
             {group.entries.map(entry => <Disclosure className="trip-entry" key={entry.id} instant summary={() => <>
-              {entry.time && <time>{formatTripTime(entry.time)}</time>}
-              <span>{entry.title}</span>
+              <span className="trip-entry-time">{entry.time && <time>{formatTripTime(entry.time)}</time>}</span>
+              <span className="trip-entry-title">{entry.title}</span>
             </>}>
               <EntryDetails entry={entry} onEdit={onEdit} />
             </Disclosure>)}
+            <div className="trip-day-tools actions">
+              {onAdd && <button type="button" onClick={() => onAdd(group.day)} aria-label={group.day ? `Add to Day ${group.day}` : 'Add an unscheduled entry'}>+ Add</button>}
+              <MapsLink href={dayRoute(group)}>Route in Maps</MapsLink>
+            </div>
           </div>
         </div>
       </section>;

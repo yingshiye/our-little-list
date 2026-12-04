@@ -22,12 +22,12 @@ function render(pathname: string, search = '', hash = '', auth: Partial<typeof i
 it('shows Shopping and Trips on the signed-in home', () => {
   const markup = render('/');
   const choice = markup.match(/<nav[^>]*aria-label="Choose a space"[^>]*>.*?<\/nav>/)?.[0];
-  expect(choice).toMatch(/href="\/shopping"[^>]*>Shopping<\/a>/);
-  expect(choice).toMatch(/href="\/trips"[^>]*>Trips<\/a>/);
+  expect(choice).toMatch(/href="\/shopping"[^>]*><span class="door-title">Shopping<\/span>/);
+  expect(choice).toMatch(/href="\/trips"[^>]*>All trips<\/a>/);
 });
 
 it.each([
-  { auth: { userId: null, member: false, profile: null }, heading: 'Welcome back' },
+  { auth: { userId: null, member: false, profile: null }, heading: 'Log in' },
   { auth: { member: false }, heading: 'This account isn&#x27;t on the list' },
   { auth: { loading: true }, heading: 'Opening your notebook' },
   { auth: { error: 'Failed' }, heading: 'Could not open your notebook' },

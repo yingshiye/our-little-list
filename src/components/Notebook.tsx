@@ -15,9 +15,9 @@ import type { SocialPeople } from './ItemTalk';
 import { ActivityForm, QuickAdd } from './ShoppingForms';
 import { FocusError, Icon, useFeedback } from './Feedback';
 import { Disclosure } from './Disclosure';
-import { FocusableDisclosure, type DisclosureHandle } from './FocusableDisclosure';
 import { useDeletionNotice } from './DeletionNotice';
 import { RouteScroll } from './RouteScroll';
+import { twoPageQuery, useMediaQuery } from './screen';
 import { LazyPageError, slowLoadDelay, useSlowLoad } from './Loading';
 
 const ItemDetail = lazy(() => import('./ItemDetail').then(module => ({ default: module.ItemDetail })));
@@ -139,37 +139,12 @@ export function NotebookSkeleton({ pathname, table = false }: { pathname: string
     </div>
   </div>;
 }
-function WishEntry({ listId, userId, refresh, empty, onAdded }: Parameters<typeof QuickAdd>[0] & { empty: boolean }) {
+function WishDock(props: Parameters<typeof QuickAdd>[0]) {
   const { hash, key } = useLocation();
-  const disclosure = useRef<DisclosureHandle>(null);
-  const storageKey = `our-little-list:wish-entry:${userId}:${listId}`;
-  const [initiallyOpen] = useState(() => {
-    try {
-      const saved = sessionStorage.getItem(storageKey);
-      if (saved === 'open' || saved === 'closed') return saved === 'open';
-    } catch {
-      // Use the list's default when session storage is unavailable.
-    }
-    return empty;
-  });
-  const expanded = useRef(initiallyOpen);
-  function remember(expanded: boolean) {
-    try {
-      sessionStorage.setItem(storageKey, expanded ? 'open' : 'closed');
-    } catch {
-      // The form still works when session storage is unavailable.
-    }
-  }
   useEffect(() => {
-    if (hash === '#quick-add') disclosure.current?.reveal();
+    if (hash === '#quick-add') document.querySelector<HTMLElement>('#quick-add [name="wish-name"]')?.focus();
   }, [hash, key]);
-  return <FocusableDisclosure ref={disclosure} className="wish-entry" initialOpen={initiallyOpen} focusOnOpen={'[name="wish-name"]'}
-    onExpandedChange={open => { expanded.current = open; remember(open); }} summary={open => open ? 'Close' : '+ Add a wish'}>
-    <QuickAdd listId={listId} userId={userId} refresh={refresh} onAdded={id => {
-      if (empty) remember(expanded.current);
-      onAdded?.(id);
-    }} />
-  </FocusableDisclosure>;
+  return <QuickAdd {...props} />;
 }
 export function Notebook() {
   const { state } = useAuth(); const userId = state.userId!; const partnerName = state.partner?.display_name ?? 'Partner'; const navigate = useNavigate();
@@ -192,7 +167,11 @@ export function Notebook() {
   const isMine = /^\/shopping\/?$/i.test(pathname);
   const isDetail = /^\/shopping\/items\/[^/]+\/?$/i.test(pathname);
   const isOverview = /^\/shopping\/(partner|together)\/?$/i.test(pathname);
-  const showCollections = isMine || isOverview;
+  const wide = useMediaQuery(twoPageQuery);
+  const detailId = /^\/shopping\/items\/([^/]+)\/?$/i.exec(pathname)?.[1];
+  // On two pages, Mine stays beside your own wish; the partner's wishes keep a page to themselves.
+  const split = wide && (isMine || Boolean(detailId && data?.items.some(item => item.id === detailId && item.owner_id === userId)));
+  const showCollections = isMine || isOverview || split;
   const socialPending = showCollections && Boolean(data?.lists.length) && !social && !socialError;
   const slowSocial = useSlowLoad(socialPending, socialAttempt);
   useEffect(() => {
@@ -300,39 +279,56 @@ export function Notebook() {
   const people = { me, partner: partnerPerson };
   const collection = { options: data.options, photos: data.photos, list, social, people, from: { pathname, key: location.key } };
   const viewKey = (page: string) => `our-little-list:view:${userId}:${page}`;
-  return <>{!isDetail && <RouteScroll />}{notice.feedback}{deletion.feedback}{showCollections && <details key={pathname} className="disclosure activity-switch"><summary>{list.name} <u>Change</u></summary><div className="activity-bar">
+  const activitySwitch = <details key={pathname} className="disclosure activity-switch"><summary>{list.name} <u>Change</u></summary><div className="activity-bar">
       <label className="field"><span>Current activity</span><select value={list.id} onChange={e => {
         select(e.target.value);
         if (!isOverview) navigate('/shopping');
       }}>{data.lists.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
       <Link to="/shopping/settings">Activity settings</Link><Link to="/shopping/activities/new">New activity</Link>
-    </div></details>}
+    </div></details>;
+  const wishDock = <WishDock onAdded={setAddedId} key={`${userId}:${list.id}`} listId={list.id} userId={userId} refresh={refresh} />;
+  const minePage = <motion.div key="mine" initial={departingMine ? false : pageIn} animate={settled} transition={enter}><h1 className="visually-hidden">Mine</h1>
+    <BudgetPanel items={own} options={data.options} budget={myBudget} list={list} />
+    {split && wishDock}
+    {activitySwitch}
+    <ItemCollection key={viewKey('mine')} storageKey={viewKey('mine')} {...collection} items={own}
+      addedId={addedId} onRevealed={() => setAddedId(undefined)} guide emptyMessage="" departing={departingMine} />
+  </motion.div>;
+  const detailRoute = <Route path="items/:id" element={<DetailRoute data={data} people={people} refresh={refresh} select={select} showDeparture={setDeparting} notify={deletion.show} />} />;
+  if (split) return <><RouteScroll />{notice.feedback}{deletion.feedback}
+    <div className="spread">
+      <div className="leaf leaf-list">{minePage}</div>
+      <div className="leaf leaf-wish"><Routes>
+        <Route index element={<p className="leaf-hint">Tap a wish to edit it here.</p>} />
+        {detailRoute}
+      </Routes></div>
+    </div></>;
+  return <>{!isDetail && <RouteScroll />}{notice.feedback}{deletion.feedback}
     {showCollections && (socialError || slowSocial) && <>
       <p role="status">{socialError ? 'Could not load notes and reactions.' : 'Notes and reactions are taking longer than usual.'}</p>
       <button type="button" onClick={() => { setSocialError(false); setSocialAttempt(n => n + 1); }}>Try again</button>
     </>}
     <Routes>
-      <Route index element={<motion.div key="mine" initial={departingMine ? false : pageIn} animate={settled} transition={enter}><h1 className="visually-hidden">Mine</h1>
-        <BudgetPanel items={own} options={data.options} budget={myBudget} list={list} />
-        <WishEntry empty={!own.length} onAdded={setAddedId} key={`${userId}:${list.id}`} listId={list.id} userId={userId} refresh={refresh} />
-        <ItemCollection key={viewKey('mine')} storageKey={viewKey('mine')} {...collection} items={own}
-          addedId={addedId} onRevealed={() => setAddedId(undefined)} guide emptyMessage="" departing={departingMine} />
-      </motion.div>} />
-      <Route path="partner" element={<motion.div key="partner" initial={pageIn} animate={settled} transition={enter}><h1>{partnerName}</h1>
+      <Route index element={<>{minePage}
+      {/* Outside the animated page, so the bar stays fixed to the screen. */}
+      {wishDock}</>} />
+      <Route path="partner" element={<motion.div key="partner" initial={pageIn} animate={settled} transition={enter}><h1 className="visually-hidden">{partnerName}</h1>
         <BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} person={partnerPerson} readOnly />
+        {activitySwitch}
         <ItemCollection key={viewKey('partner')} storageKey={viewKey('partner')} {...collection} items={partner}
           emptyMessage={`${partnerName} hasn't added anything yet.`} />
       </motion.div>} />
-      <Route path="together" element={<motion.div key="together" initial={pageIn} animate={settled} transition={enter}><h1>Together</h1>
+      <Route path="together" element={<motion.div key="together" initial={pageIn} animate={settled} transition={enter}><h1 className="visually-hidden">Together</h1>
         <div className="together-budgets">
           <BudgetPanel items={own} options={data.options} budget={myBudget} list={list} person={me} />
           <BudgetPanel items={partner} options={data.options} budget={partnerBudget} list={list} person={partnerPerson} readOnly />
         </div>
+        {activitySwitch}
         <ItemCollection key={viewKey('together')} storageKey={viewKey('together')} {...collection} items={items}
           owners={people} emptyMessage="Neither of you has added any wishes yet." />
       </motion.div>} />
       <Route path="settings" element={<ActivityForm key={list.id} list={list} activities={data.lists} userId={userId} budget={myBudget} showForwarding={hasCnyItems(own, data.options) || myBudget?.forwarding_amount != null} onSaved={saved} onDeleted={async () => { await refresh(); navigate('/shopping'); deletion.show(list.name); }} />} />
       <Route path="activities/new" element={<ActivityForm activities={data.lists} defaultFx={data.lists[0]?.fx_cny_per_usd} userId={userId} onSaved={createActivity} />} />
-      <Route path="items/:id" element={<DetailRoute data={data} people={people} refresh={refresh} select={select} showDeparture={setDeparting} notify={deletion.show} />} /><Route path="*" element={<p>Page not found. <Link to="/shopping">Back to notebook</Link></p>} />
+      {detailRoute}<Route path="*" element={<p>Page not found. <Link to="/shopping">Back to notebook</Link></p>} />
     </Routes></>;
 }

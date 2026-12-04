@@ -3,9 +3,11 @@ import { motion } from 'motion/react';
 import { enter, liftIn, settled } from '../motion';
 import { FocusError } from './Feedback';
 import { WritingControl } from './MotionFeedback';
+import { useKeyboardInset } from './screen';
 
-export function QuickEditSheet({ title, trigger, initialFocus = 'input, select, textarea', busy, error, feedback, onClose, onSubmit, children }: {
+export function QuickEditSheet({ title, saveLabel = 'Save', trigger, initialFocus = 'input, select, textarea', busy, error, feedback, onClose, onSubmit, children }: {
   title: string;
+  saveLabel?: string;
   trigger: HTMLButtonElement | RefObject<HTMLButtonElement | null>;
   initialFocus?: string;
   busy: boolean;
@@ -25,6 +27,8 @@ export function QuickEditSheet({ title, trigger, initialFocus = 'input, select, 
     // iOS scrolls the page behind the sheet to reveal the focused field; put it back on close.
     const view = dialog.ownerDocument?.defaultView;
     const [x, y] = view ? [view.scrollX, view.scrollY] : [0, 0];
+    // Let the dialog itself take the opening focus, so the field is only ever focused without scrolling.
+    dialog.setAttribute?.('autofocus', '');
     dialog.showModal();
     const field = dialog.querySelector<HTMLElement>(initialFocus);
     field?.focus({ preventScroll: true });
@@ -47,24 +51,7 @@ export function QuickEditSheet({ title, trigger, initialFocus = 'input, select, 
   }, [trigger, initialFocus]);
 
   // Lift the bottom sheet above the iOS keyboard so the field stays visible without scrolling.
-  useEffect(() => {
-    const dialog = ref.current;
-    const view = dialog?.ownerDocument?.defaultView;
-    const viewport = view?.visualViewport;
-    if (!dialog || !view || !viewport) return;
-    const follow = () => {
-      const offset = viewport.scale === 1 ? view.innerHeight - viewport.height - viewport.offsetTop : 0;
-      dialog.style.setProperty('--sheet-keyboard', `${Math.max(0, offset)}px`);
-      dialog.style.setProperty('--sheet-viewport-height', `${viewport.height}px`);
-    };
-    follow();
-    viewport.addEventListener('resize', follow);
-    viewport.addEventListener('scroll', follow);
-    return () => {
-      viewport.removeEventListener('resize', follow);
-      viewport.removeEventListener('scroll', follow);
-    };
-  }, []);
+  useKeyboardInset(ref);
 
   function dismiss() {
     if (!busy) onClose();
@@ -83,7 +70,7 @@ export function QuickEditSheet({ title, trigger, initialFocus = 'input, select, 
       <form onSubmit={submit}>
         <fieldset className="quick-edit-fields" disabled={busy}>{children}</fieldset>
         <div className="actions">
-          <WritingControl busy={busy}><button type="submit" className="primary" disabled={busy}>Save</button></WritingControl>
+          <WritingControl busy={busy}><button type="submit" className="primary" disabled={busy}>{saveLabel}</button></WritingControl>
           <button type="button" disabled={busy} onClick={dismiss}>Cancel</button>
         </div>
         {feedback}
