@@ -12,6 +12,7 @@ const hooks = vi.hoisted(() => ({
   stateIndex: 0,
   refIndex: 0,
   saveOption: vi.fn(),
+  deleteOption: vi.fn(),
   uploadPhoto: vi.fn(),
   replacePhoto: vi.fn(),
 }));
@@ -48,6 +49,7 @@ vi.mock('react-router-dom', async importOriginal => {
 vi.mock('../lib/shopping', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/shopping')>(),
   saveOption: hooks.saveOption,
+  deleteOption: hooks.deleteOption,
 }));
 vi.mock('motion/react', async importOriginal => {
   const actual = await importOriginal<typeof import('motion/react')>();
@@ -73,7 +75,7 @@ import { useDeletionNotice } from './DeletionNotice';
 import { PhotoGallery, PhotoSaveFeedback } from './Photos';
 import { ItemQuickEdit } from './ItemQuickEdit';
 import { QuickEditSheet } from './QuickEditSheet';
-import { ActivityForm, OptionCostsFields, OptionForm, StoreNameField } from './ShoppingForms';
+import { ActivityForm, ConfirmDelete, OptionCostsFields, OptionForm, StoreNameField } from './ShoppingForms';
 import { Segments } from './Segments';
 import type { Budget, Item, List, Option } from '../lib/types';
 const list = { id: 'l', name: 'Black Friday', fx_cny_per_usd: 7.2, default_tax_rate: 8, created_by: 'a' } as List;
@@ -86,23 +88,25 @@ it('renders partner details with no editing controls or forms', () => {
   for (const text of ['Warm lining', 'Blue', 'Taobao', '123 Main St', '9–5', 'Chosen', 'Price may have changed', 'Open product link']) expect(html).toContain(text);
   for (const text of ['Coupon code', 'SALE', 'Deadline', '2026-11-27', 'Lowest', 'Actual spent', 'CNY 360.00']) expect(html).not.toContain(text);
 });
-it('renders owner quick edits, full editing controls, and inline deletion entry points', () => { const html = renderDetail(true); for (const text of ['Edit item name', 'Chosen store', 'Save item', 'Chosen ✓', 'Edit', 'Add a store', 'Delete item', 'Remove']) expect(html).toContain(text); });
+it('renders the owner page with each control once and no page-wide save', () => {
+  const html = renderDetail(true);
+  for (const text of ['Edit item name', 'Buying from', 'aria-label="Quantity"', 'Priority', 'Status', 'Notes', 'Warm lining', 'Add a store', 'Delete wish']) expect(html).toContain(text);
+  for (const text of ['Save item', 'Edit details', 'Danger zone', 'Where to buy</summary>', 'Remove store']) expect(html).not.toContain(text);
+  expect(html.match(/name="quantity"/g)).toHaveLength(1);
+  expect(html).not.toContain('name="name"');
+});
 
-it.each([option.id, null])('omits duplicate card details only for the summarized store (chosen: %s)', chosenId => {
+it.each([option.id, null])('shows the primary store under Buying from and the rest under Other stores (chosen: %s)', chosenId => {
   const other = { ...option, id: 'other', store: 'Another Store', currency: 'USD' as const, channel: 'online' as const };
   const stores = chosenId ? [other, option] : [option, other];
   const html = renderDetail(true, stores, { ...item, chosen_option_id: chosenId });
-  const cards = html.match(/<article class="option-card">.*?<\/article>/g) ?? [];
-  expect(html).toMatch(/aria-pressed="true">In person<\/button>/);
-  const summarized = cards.find(card => card.includes('<h3>Taobao</h3>'));
-  const complete = cards.find(card => card.includes('<h3>Another Store</h3>'));
-  for (const text of ['¥720.00', 'In person', 'Open product link']) expect(summarized).not.toContain(text);
-  for (const text of ['$200.00 total for 2', 'Blue', '123 Main St', '9–5', 'Open map', 'Price checked', 'Price may have changed', 'Edit', 'Remove']) {
-    expect(summarized).toContain(text);
-  }
-  expect(summarized).toContain(chosenId ? 'Chosen ✓' : 'Choose this');
-  expect(summarized).not.toContain('shipping');
-  for (const text of ['$720.00 · ', 'Online', 'Open product link']) expect(complete).toContain(text);
+  const primary = html.match(/<article class="option-card primary-store">.*?<\/article>/)?.[0];
+  const second = html.match(/<article class="option-card other-store">.*?<\/article>/)?.[0];
+  for (const text of ['$200.00 total for 2', 'Blue', '123 Main St', '9\u20135', 'Open map', 'Open product link', 'Price checked', 'Price may have changed']) expect(primary).toContain(text);
+  expect(primary!.includes('Choose this')).toBe(!chosenId);
+  for (const text of ['Another Store', 'aria-label="Edit Another Store"', '>Choose</button>', 'Online', 'Open product link', 'total for 2']) expect(second).toContain(text);
+  expect(second).not.toContain('Open map');
+  expect(html.indexOf('primary-store')).toBeLessThan(html.indexOf('Other stores'));
 });
 
 function hookScope(): HookScope {
@@ -247,7 +251,7 @@ it('adds one store on a double submit, closes the form, and opens a blank form n
   expect(hooks.saveOption).toHaveBeenCalledOnce();
   finishRefresh();
   await vi.waitFor(() => expect(addForm()).toBeUndefined());
-  const card = find(detail(), (_type, props) => props.className === 'option-card' && props.tabIndex === -1)!;
+  const card = find(detail(), (_type, props) => props.className === 'option-card other-store' && props.tabIndex === -1)!;
   expect(renderToString(<>{card.children as ReactNode}</>)).toContain('Store added');
   const scrollIntoView = vi.fn();
   Object.assign(card.ref as object, { current: { scrollIntoView, focus: vi.fn() } });
@@ -338,15 +342,16 @@ it('opens the full store form in a sheet and closes it after saving and refreshi
   const detail = () => renderWithHooks(detailScope, () => ItemDetail({
     item, list, options: [option], owner: true, refresh, onDeleted: async () => {},
   }));
-  const edit = find(detail(), (type, props) => type === 'button' && props.children === 'Edit')!;
-  expect(edit['aria-haspopup']).toBe('dialog');
-  (edit.onClick as () => void)();
+  const onStore = () => (find(detail(), type => type === ItemQuickEdit) as ComponentProps<typeof ItemQuickEdit>);
+  const trigger = { focus: vi.fn() } as unknown as HTMLButtonElement;
+  onStore().onStore(option, trigger);
   const editForm = () => find(detail(), type => type === OptionForm) as ComponentProps<typeof OptionForm> | undefined;
   const props = editForm()!;
   const form = renderWithHooks(hookScope(), () => OptionForm(props));
   const sheet = find(form, type => type === QuickEditSheet) as ComponentProps<typeof QuickEditSheet>;
   expect(sheet.title).toBe('Edit store');
-  expect(sheet.trigger).toBe(find(detail(), (type, props) => type === 'button' && props.children === 'Edit')?.ref);
+  expect(sheet.trigger).toBe(onStore().storeTrigger);
+  expect((sheet.trigger as { current: unknown }).current).toBe(trigger);
   const html = renderToString(<>{sheet.children}</>);
   for (const label of ['Store', 'Price', 'Product link or share text', 'Style / size / color', 'Currency', 'In person', 'Address', 'Hours note', 'Tax rate']) {
     expect(html).toContain(label);
@@ -355,6 +360,36 @@ it('opens the full store form in a sheet and closes it after saving and refreshi
   await vi.waitFor(() => expect(editForm()).toBeUndefined());
   expect(refresh).toHaveBeenCalledOnce();
   expect(hooks.saveOption).toHaveBeenCalledExactlyOnceWith(item.id, expect.objectContaining({ price: 50 }), option);
+});
+
+it.each([false, true])('removes a store from its sheet only after confirming (fails: %s)', async fails => {
+  hooks.deleteOption.mockReset()[fails ? 'mockRejectedValue' : 'mockResolvedValue'](fails ? new Error('Connection lost') : undefined);
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const detailScope = hookScope();
+  const detail = () => renderWithHooks(detailScope, () => ItemDetail({
+    item, list, options: [option], owner: true, refresh, onDeleted: async () => {},
+  }));
+  (find(detail(), type => type === ItemQuickEdit) as ComponentProps<typeof ItemQuickEdit>).onStore(option, {} as HTMLButtonElement);
+  const editForm = () => find(detail(), type => type === OptionForm) as ComponentProps<typeof OptionForm> | undefined;
+  const formScope = hookScope();
+  const form = () => {
+    const props = editForm()!;
+    return renderWithHooks(formScope, () => OptionForm(props));
+  };
+  const confirm = find(form(), type => type === ConfirmDelete) as ComponentProps<typeof ConfirmDelete>;
+  expect(confirm).toMatchObject({ label: 'store', buttonLabel: 'Remove store' });
+  expect(renderToString(<ConfirmDelete {...confirm} />)).toContain('aria-label="Remove store"');
+  expect(hooks.deleteOption).not.toHaveBeenCalled();
+  confirm.onDelete();
+  if (fails) {
+    await vi.waitFor(() => expect(find(form(), (_type, props) => props.error === 'Connection lost')).toBeDefined());
+    expect(editForm()).toBeDefined();
+    expect(refresh).not.toHaveBeenCalled();
+  } else {
+    await vi.waitFor(() => expect(editForm()).toBeUndefined());
+    expect(refresh).toHaveBeenCalledOnce();
+  }
+  expect(hooks.deleteOption).toHaveBeenCalledExactlyOnceWith(option.id);
 });
 
 const people = {
@@ -379,7 +414,8 @@ it.each([true, false])('puts the thread before collapsed item details from Toget
   expect(html).toContain('href="/shopping/together"');
   expect(html).toContain('Talk about it');
   expect(html).toContain('aria-label="Want it badly"');
-  expect(html).not.toContain('aria-label="Edit item name"');
+  expect(html.includes('aria-label="Edit item name"')).toBe(owner);
+  expect(html.match(/<h1>/g)).toHaveLength(1);
   expect(html).toContain('rows="1"');
   expect(html).toContain('aria-label="Write a note"');
   expect(html).toContain('placeholder="Say something…"');
@@ -389,14 +425,15 @@ it.each([true, false])('puts the thread before collapsed item details from Toget
   expect(html.indexOf('Details and stores')).toBeLessThan(html.indexOf('Where to buy'));
   expect(html.indexOf('comment-list')).toBeLessThan(html.indexOf('aria-label="Reactions"'));
   expect(html.indexOf('aria-label="Reactions"')).toBeLessThan(html.indexOf('aria-label="Write a note"'));
-  expect(html.includes('Save item')).toBe(owner);
+  expect(html.includes('name="quantity"')).toBe(owner);
+  expect(html.includes('Delete wish')).toBe(owner);
 });
 
 it('opens Details and stores for a price link from Together', () => {
   const html = renderFrom(true, '/shopping/together', '#price');
   expect(html).toContain('class="disclosure chat-item-details" open=""');
   expect(html).toMatch(/<dialog[^>]*class="quick-edit-sheet".*?Edit store.*?name="store-price"/);
-  expect(html.match(/<article class="option-card">.*?<\/article>/)?.[0]).toContain('Open product link');
+  expect(html.match(/<article class="option-card primary-store">.*?<\/article>/)?.[0]).toContain('Open product link');
 });
 
 it('opens the inline add-store form for a price link when there are no stores yet', () => {
@@ -407,7 +444,7 @@ it('opens the inline add-store form for a price link when there are no stores ye
 
 it('keeps owner editors above the collapsed note chip from /shopping', () => {
   const html = renderFrom(true, '/shopping');
-  const eachInOrder = ['<h1>Coat</h1>', 'Add photo', 'Chosen store', 'Edit details', 'Where to buy', 'Add a store', 'note-chip'].map(label => html.indexOf(label));
+  const eachInOrder = ['<h1>Coat</h1>', 'Add photo', '>Status<', 'Buying from', 'Add a store', '>Priority<', 'name="quantity"', '>Notes<', 'note-chip', 'Delete wish'].map(label => html.indexOf(label));
   expect(eachInOrder[0]).toBeGreaterThan(-1);
   expect(eachInOrder.slice(1).every((index, i) => index > eachInOrder[i])).toBe(true);
   expect(html).toContain('Talk about it');
@@ -418,7 +455,7 @@ it('keeps owner editors above the collapsed note chip from /shopping', () => {
 it('puts read-only partner details before reactions and the composer from /shopping/partner', () => {
   const html = renderFrom(false, '/shopping/partner');
   expect(html).toContain('Talk about it');
-  expect(html).not.toContain('Save item');
+  expect(html).not.toContain('name="quantity"');
   expect(html).not.toContain('Add a store');
   expect(html).not.toContain('note-chip');
   expect(html.indexOf('Where to buy')).toBeLessThan(html.indexOf('aria-label="Reactions"'));
@@ -492,10 +529,10 @@ it('places the owner photo trigger below the name and above the store details', 
   const html = renderPhotoDetail(true);
   const photo = html.indexOf('aria-label="Photo of Coat, open options"');
   expect(photo).toBeGreaterThan(html.indexOf('<h1>Coat</h1>'));
-  expect(photo).toBeLessThan(html.indexOf('Chosen store'));
+  expect(photo).toBeLessThan(html.indexOf('Buying from'));
   for (const control of ['<h2>Photos</h2>', 'Add photo', 'Replace photo', 'Delete photo']) expect(html).not.toContain(control);
-  const optionCard = html.match(/<article class="option-card">.*?<\/article>/)?.[0];
-  expect(optionCard).toContain('Remove');
+  const optionCard = html.match(/<article class="option-card primary-store">.*?<\/article>/)?.[0];
+  expect(optionCard).toBeDefined();
   expect(optionCard).not.toContain('photo-gallery');
 });
 it.each([[false, '/shopping'], [true, '/shopping/partner']] as const)('renders view-only photos for owner=%s from %s', (owner, origin) => {

@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type FormEvent, type ReactNode, type Ref, type RefObject } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { FocusError, useFeedback } from './Feedback';
 import { priorities, statuses } from './ItemLabels';
 import { WritingControl } from './MotionFeedback';
@@ -62,7 +62,7 @@ export function ConfirmDelete({ label, buttonLabel, busy, disabled, onDelete }: 
       <button type="button" className="danger" aria-label="Confirm delete" disabled={busy || disabled} onClick={onDelete}>{compact ? 'Delete' : 'Confirm delete'}</button>
       <button type="button" disabled={busy} onClick={() => setConfirm(false)}>Keep it</button>
     </div>
-  </div> : <button type="button" className="danger" aria-label={buttonLabel === "Remove" ? `Remove ${label}` : `Delete ${label}`} disabled={busy || disabled} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
+  </div> : <button type="button" className="danger" aria-label={buttonLabel?.startsWith('Remove') ? `Remove ${label}` : `Delete ${label}`} disabled={busy || disabled} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
 }
 export function ActivityForm({ list, activities, budget, userId, defaultFx, showForwarding = false, onSaved, onDeleted }: { list?: List; activities: readonly List[]; budget?: Budget; userId: string; defaultFx?: number; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
   const w = useWrite();
@@ -189,46 +189,138 @@ function RadioPills<Value extends string>({ label, name, labels, selected, onCha
   </div></fieldset>;
 }
 
-export function ItemForm({ item, refresh, onSaved }: { item: Item; refresh: () => Promise<void>; onSaved?: (button: HTMLButtonElement) => void }) {
+const choiceFields = { priority: { label: 'Priority', labels: priorities }, status: { label: 'Status', labels: statuses } } as const;
+
+/** Priority or status of a wish, saved on tap. */
+export function ItemChoice({ item, field, refresh }: { item: Item; field: keyof typeof choiceFields; refresh: () => Promise<void> }) {
   const notice = useFeedback();
   const w = useWrite();
-  const [priority, setPriority] = useState(item.priority);
-  const [status, setStatus] = useState(item.status);
-  const [quantity, setQuantity] = useState(String(item.quantity));
-  const quantityId = useId();
-  function stepQuantity(delta: number) {
-    setQuantity(value => String(value === '' ? 1 : Math.max(1, Math.trunc(Number(value)) + delta)));
-  }
-  // Priority and status save on tap; the other fields wait for "Save item".
-  function pick<Value extends string>(key: 'priority' | 'status', value: Value, previous: Value, set: (value: Value) => void) {
+  const [selected, setSelected] = useState<string>(item[field]);
+  const { label, labels } = choiceFields[field];
+  function pick(value: string) {
     // A tap during a write would be dropped, so leave the selection where it is.
     if (w.busy) return;
-    set(value);
+    const previous = selected;
+    setSelected(value);
     notice.clear();
     void w.run(async () => {
-      try { await saveItem(item.id, { [key]: value }); } catch (error) { set(previous); throw error; }
+      try { await saveItem(item.id, { [field]: value }); } catch (error) { setSelected(previous); throw error; }
       await refresh(); notice.show();
     });
   }
-  return <form onSubmit={e => { e.preventDefault(); const form = e.currentTarget; const f = new FormData(form); notice.clear(); void w.run(async () => {
-    await saveItem(item.id, { name: str(f, 'name'), quantity: num(f, 'quantity'), notes: str(f, 'notes') || null }); await refresh(); notice.show();
-    const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-    if (button && onSaved) onSaved(button);
-    else button?.focus({ preventScroll: true });
-  }); }}>
-    <div className="name-quantity-row">
-      <label className="field"><span className="visually-hidden">Item name</span><input name="name" required defaultValue={item.name} /></label>
-      <div className="quantity-stepper" role="group" aria-label="Quantity">
-        <button type="button" aria-label="Decrease quantity" onClick={() => stepQuantity(-1)}>−</button>
-        <input id={quantityId} name="quantity" aria-label="Quantity" type="number" inputMode="numeric" min="1" step="1" required value={quantity} onChange={e => setQuantity(e.target.value)} />
-        <button type="button" aria-label="Increase quantity" onClick={() => stepQuantity(1)}>+</button>
-      </div>
+  return <div className="wish-choice">
+    <RadioPills<string> label={label} name={field} labels={labels} selected={selected} onChange={pick} />
+    {notice.feedback}{w.error && <FocusError message={w.error} />}
+  </div>;
+}
+
+/**
+ * Quantity saves by itself. Only one write runs at a time, and taps made during it are written
+ * afterwards, so quick taps on a weak connection are not dropped.
+ */
+export function QuantityField({ item, refresh }: { item: Item; refresh: () => Promise<void> }) {
+  const notice = useFeedback();
+  const [value, setValue] = useState(String(item.quantity));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const draft = useRef(value);
+  const wanted = useRef(item.quantity);
+  const saved = useRef(item.quantity);
+  // After a failed write the stored value is unknown, so the next one is sent even if unchanged.
+  const unsure = useRef(false);
+  const writing = useRef(false);
+
+  function show(next: string) {
+    draft.current = next;
+    setValue(next);
+  }
+
+  async function flush() {
+    if (writing.current) return;
+    writing.current = true;
+    setSaving(true); setError(''); notice.clear();
+    let stored = false;
+    try {
+      while (unsure.current || wanted.current !== saved.current) {
+        stored = false;
+        while (unsure.current || wanted.current !== saved.current) {
+          const next = wanted.current;
+          await saveItem(item.id, { quantity: next });
+          saved.current = next;
+          unsure.current = false;
+        }
+        stored = true;
+        await refresh();
+      }
+      notice.show();
+    } catch (failure) {
+      // Nothing is retried until the next change.
+      unsure.current = wanted.current !== saved.current;
+      wanted.current = saved.current;
+      show(String(saved.current));
+      setError(`${stored ? 'Quantity saved, but could not refresh the wish.' : 'Quantity not saved.'} ${saveErrorMessage(failure)}`);
+    } finally {
+      writing.current = false;
+      setSaving(false);
+    }
+  }
+
+  function commit() {
+    const next = Number(draft.current);
+    if (!Number.isInteger(next) || next < 1) {
+      show(String(wanted.current));
+      return;
+    }
+    if (next === wanted.current && !unsure.current) return;
+    wanted.current = next;
+    void flush();
+  }
+
+  function step(delta: number) {
+    const current = Math.trunc(Number(draft.current));
+    show(String(current >= 1 ? Math.max(1, current + delta) : 1));
+    commit();
+  }
+
+  // A typed number is still saved when the page is left without leaving the field.
+  const latestCommit = useRef(commit);
+  latestCommit.current = commit;
+  useEffect(() => () => latestCommit.current(), []);
+
+  return <div className="field wish-quantity">
+    <span>Quantity</span>
+    <div className="quantity-stepper" role="group" aria-label="Quantity">
+      <button type="button" aria-label="Decrease quantity" onClick={() => step(-1)}>{'−'}</button>
+      <input name="quantity" aria-label="Quantity" type="number" inputMode="numeric" min="1" step="1" value={value}
+        onChange={event => show(event.target.value)} onBlur={commit}
+        onKeyDown={event => { if (event.key === 'Enter') commit(); }} />
+      <button type="button" aria-label="Increase quantity" onClick={() => step(1)}>+</button>
     </div>
-    <RadioPills label="Priority" name="priority" labels={priorities} selected={priority} onChange={value => pick('priority', value, priority, setPriority)} />
-    <RadioPills label="Status" name="status" labels={statuses} selected={status} onChange={value => pick('status', value, status, setStatus)} />
-    <Field label="Notes"><textarea name="notes" rows={1} className="auto-grow" defaultValue={item.notes ?? ''} onInput={e => fitTextarea(e.currentTarget)} /></Field>
-    <WritingControl busy={w.busy}><button type="submit" aria-disabled={w.busy}>Save item</button></WritingControl>{notice.feedback}{w.error && <FocusError message={w.error} />}
-  </form>;
+    {saving && <p role="status" className="hint">Saving{'…'}</p>}
+    {notice.feedback}{error && <FocusError message={error} />}
+  </div>;
+}
+
+export function NotesField({ item, refresh }: { item: Item; refresh: () => Promise<void> }) {
+  const notice = useFeedback();
+  const w = useWrite();
+  const [draft, setDraft] = useState<string | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = () => { w.clearError(); setDraft(null); };
+  return <div className="wish-notes">
+    <button type="button" ref={trigger} className="notes-row" aria-haspopup="dialog"
+      onClick={() => { notice.clear(); setDraft(item.notes ?? ''); }}>
+      <span>Notes</span><span className="overview-notes">{item.notes || 'Add notes'}</span>
+    </button>
+    {notice.feedback}
+    {draft !== null && <QuickEditSheet title="Edit notes" trigger={trigger} busy={w.busy} error={w.error} onClose={close}
+      onSubmit={() => { void w.run(async () => {
+        await saveItem(item.id, { notes: draft.trim() || null }); await refresh(); setDraft(null); notice.show();
+      }); }}>
+      <Field label="Notes"><textarea rows={3} className="auto-grow" value={draft}
+        onChange={event => { setDraft(event.target.value); fitTextarea(event.currentTarget); }} /></Field>
+    </QuickEditSheet>}
+  </div>;
 }
 export function optionFields(option: Option): OptionInput {
   const { id: _id, item_id: _itemId, created_at: _createdAt, price_checked_at: _checkedAt, ...input } = option;
@@ -335,9 +427,9 @@ export function OptionCostsFields({ draft, history, update }: {
   </>;
 }
 
-export function OptionForm({ itemId, previous, history, fx, onSaved, onCancel, ref, sheet }: {
+export function OptionForm({ itemId, previous, history, fx, onSaved, onCancel, onDelete, ref, sheet }: {
   itemId: string; history: readonly Option[]; fx: number; onSaved: (saved: Option) => Promise<void>;
-  onCancel: () => void; ref?: Ref<HTMLFormElement>;
+  onCancel: () => void; onDelete?: () => Promise<void>; ref?: Ref<HTMLFormElement>;
 } & (
   | { previous?: undefined; sheet?: undefined }
   | { previous: Option; sheet: { trigger: RefObject<HTMLButtonElement | null>; focusPrice: boolean } }
@@ -412,6 +504,9 @@ export function OptionForm({ itemId, previous, history, fx, onSaved, onCancel, r
       <summary>{inPerson ? 'More: style, tax' : 'More: style, tax, shipping'}</summary>
       <div>{moreFields}</div>
     </details>
+    {onDelete && <div className="remove-store">
+      <ConfirmDelete label="store" buttonLabel="Remove store" busy={w.busy} onDelete={() => { void w.run(onDelete); }} />
+    </div>}
   </QuickEditSheet>;
 
   return <form ref={ref} className="option-form" onSubmit={e => { e.preventDefault(); submit(e.currentTarget); }}>

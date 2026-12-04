@@ -59,7 +59,8 @@ vi.mock('../lib/shopping', async importOriginal => ({
 }));
 
 import { emptyOption } from '../lib/shopping';
-import { ActivityForm, ItemForm, OptionCostsFields, QuickAdd } from './ShoppingForms';
+import { ActivityForm, ItemChoice, NotesField, OptionCostsFields, QuantityField, QuickAdd } from './ShoppingForms';
+import { QuickEditSheet } from './QuickEditSheet';
 
 function find<P>(tree: ReactNode, type: string, matches: (props: P) => boolean = () => true): P | undefined {
   for (const child of Children.toArray(tree)) {
@@ -285,75 +286,142 @@ it.each([false, true])('reports a duplicate activity name before writing (rename
   expect(onSaved).not.toHaveBeenCalled();
 });
 
-it('lets quantity be stepped or typed and leaves saved coupon and deadline out of the item update', async () => {
-  const item: Item = {
-    id: 'coat', list_id: 'activity', owner_id: 'owner', name: 'Coat', priority: 'must', quantity: 1,
-    coupon_code: 'KEEP', deadline: '2026-11-27', status: 'want', notes: null, actual_amount: null,
-    actual_currency: null, chosen_option_id: null, main_photo_id: null, created_at: '', updated_at: '',
-  };
+const coat: Item = {
+  id: 'coat', list_id: 'activity', owner_id: 'owner', name: 'Coat', priority: 'must', quantity: 1,
+  coupon_code: 'KEEP', deadline: '2026-11-27', status: 'want', notes: null, actual_amount: null,
+  actual_currency: null, chosen_option_id: null, main_photo_id: null, created_at: '', updated_at: '',
+};
+
+function quantityEditor() {
   const refresh = vi.fn().mockResolvedValue(undefined);
   const render = () => {
     mock.stateIndex = mock.refIndex = 0;
-    return ItemForm({ item, refresh });
+    return QuantityField({ item: coat, refresh });
   };
-  const quantity = () => find<{ name: string; value: string; onChange: (event: { target: { value: string } }) => void }>(
-    render(), 'input', props => props.name === 'quantity',
-  )!;
+  type Input = { name: string; value: string; onChange: (event: { target: { value: string } }) => void; onBlur: () => void };
+  const input = () => find<Input>(render(), 'input', props => props.name === 'quantity')!;
   function press(label: string) {
     find<{ 'aria-label': string; onClick: () => void }>(render(), 'button', props => props['aria-label'] === label)!.onClick();
   }
-  const html = renderToStaticMarkup(render());
-  expect(html.match(/type="radio"/g)).toHaveLength(8);
-  expect(html).toContain('<legend>Priority</legend>');
-  expect(html).toContain('<legend>Status</legend>');
-  expect(html).not.toContain('Coupon code');
-  expect(html).not.toContain('Deadline');
+  function type(value: string) {
+    input().onChange({ target: { value } });
+    input().onBlur();
+  }
+  return { refresh, render, input, press, type };
+}
 
-  press('Decrease quantity');
-  expect(quantity().value).toBe('1');
-  press('Increase quantity');
-  expect(quantity().value).toBe('2');
-  quantity().onChange({ target: { value: '5' } });
-  const fields = new FormData();
-  fields.set('name', 'Coat');
-  fields.set('quantity', quantity().value);
-  vi.stubGlobal('FormData', vi.fn(function () { return fields; }));
-  const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!;
-  onSubmit({ preventDefault: vi.fn(), currentTarget: { querySelector: vi.fn() } } as unknown as FormEvent);
-  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-  expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith(item.id, {
-    name: 'Coat', quantity: 5, notes: null,
-  });
+const settle = () => new Promise(resolve => setTimeout(resolve));
+
+it('saves quantity taps made during a slow write, one write at a time', async () => {
+  const finish: (() => void)[] = [];
+  mock.saveItem.mockImplementation(() => new Promise<void>(resolve => { finish.push(resolve); }));
+  const editor = quantityEditor();
+  editor.press('Increase quantity');
+  editor.press('Increase quantity');
+  editor.press('Increase quantity');
+  expect(editor.input().value).toBe('4');
+  expect(mock.saveItem.mock.calls).toEqual([['coat', { quantity: 2 }]]);
+  finish[0]();
+  await settle();
+  expect(mock.saveItem.mock.calls).toEqual([['coat', { quantity: 2 }], ['coat', { quantity: 4 }]]);
+  expect(editor.refresh).not.toHaveBeenCalled();
+  finish[1]();
+  await settle();
+  expect(editor.refresh).toHaveBeenCalledOnce();
+  expect(mock.saveItem).toHaveBeenCalledTimes(2);
+});
+
+it('returns to the saved quantity when a write fails and sends the next change', async () => {
+  mock.saveItem.mockRejectedValueOnce(new Error('Connection lost')).mockResolvedValue(undefined);
+  const editor = quantityEditor();
+  editor.press('Increase quantity');
+  await settle();
+  expect(editor.input().value).toBe('1');
+  expect(renderToStaticMarkup(editor.render())).toMatch(/role="alert"[^>]*>Quantity not saved\. Connection lost/);
+  expect(mock.saveItem).toHaveBeenCalledOnce();
+  // The lost write may have reached the server, so even the old value is written again.
+  editor.input().onBlur();
+  await settle();
+  expect(mock.saveItem).toHaveBeenLastCalledWith('coat', { quantity: 1 });
+  expect(editor.refresh).toHaveBeenCalledOnce();
+});
+
+it('keeps a saved quantity when only the refresh fails', async () => {
+  mock.saveItem.mockResolvedValue(undefined);
+  const editor = quantityEditor();
+  editor.refresh.mockRejectedValueOnce(new Error('Connection lost'));
+  editor.press('Increase quantity');
+  await settle();
+  expect(editor.input().value).toBe('2');
+  expect(renderToStaticMarkup(editor.render())).toContain('Quantity saved, but could not refresh the wish.');
+});
+
+it.each(['', '0', '-2', '1.5'])('does not save the invalid quantity "%s"', async value => {
+  const editor = quantityEditor();
+  editor.type(value);
+  await settle();
+  expect(mock.saveItem).not.toHaveBeenCalled();
+  expect(editor.input().value).toBe('1');
+});
+
+it('saves a typed quantity on leaving the field and never goes below one', async () => {
+  mock.saveItem.mockResolvedValue(undefined);
+  const editor = quantityEditor();
+  editor.press('Decrease quantity');
+  expect(mock.saveItem).not.toHaveBeenCalled();
+  editor.type('5');
+  await settle();
+  expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith('coat', { quantity: 5 });
 });
 
 it('saves priority and status on tap and restores the selection when saving fails', async () => {
-  const item: Item = {
-    id: 'coat', list_id: 'activity', owner_id: 'owner', name: 'Coat', priority: 'must', quantity: 1,
-    coupon_code: null, deadline: null, status: 'want', notes: null, actual_amount: null,
-    actual_currency: null, chosen_option_id: null, main_photo_id: null, created_at: '', updated_at: '',
-  };
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  type Pills = { name: string; selected: string; onChange: (value: string) => void };
+  function field(name: 'priority' | 'status') {
+    const state: unknown[] = [];
+    const refs: typeof mock.refs = [];
+    const render = () => {
+      mock.state = state; mock.refs = refs;
+      mock.stateIndex = mock.refIndex = 0;
+      return ItemChoice({ item: coat, field: name, refresh });
+    };
+    const pills = () => {
+      const match = Children.toArray((render().props as { children: ReactNode }).children)
+        .find(child => isValidElement<Pills>(child) && child.props.name === name);
+      if (!isValidElement<Pills>(match)) throw new Error(`Expected the ${name} pills`);
+      return match.props;
+    };
+    return { render, pills };
+  }
+
+  const status = field('status');
+  status.pills().onChange('ordered');
+  await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+  expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith('coat', { status: 'ordered' });
+  expect(status.pills().selected).toBe('ordered');
+
+  mock.saveItem.mockRejectedValueOnce(new Error('Offline'));
+  const priority = field('priority');
+  priority.pills().onChange('want');
+  await vi.waitFor(() => expect(renderToStaticMarkup(priority.render())).toContain('role="alert"'));
+  expect(mock.saveItem).toHaveBeenLastCalledWith('coat', { priority: 'want' });
+  expect(priority.pills().selected).toBe('must');
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it.each([['Black or sand ', 'Black or sand'], ['   ', null]])('saves notes from their sheet ("%s")', async (typed, notes) => {
+  mock.saveItem.mockResolvedValue(undefined);
   const refresh = vi.fn().mockResolvedValue(undefined);
   const render = () => {
     mock.stateIndex = mock.refIndex = 0;
-    return ItemForm({ item, refresh });
+    return NotesField({ item: { ...coat, notes: 'Old' }, refresh });
   };
-  type Pills = { name: string; selected: string; onChange: (value: string) => void };
-  function pills(name: string) {
-    const match = Children.toArray((find<{ children: ReactNode }>(render(), 'form'))!.children)
-      .find(child => isValidElement<Pills>(child) && child.props.name === name);
-    if (!isValidElement<Pills>(match)) throw new Error(`Expected the ${name} pills`);
-    return match.props;
-  }
-
-  pills('status').onChange('ordered');
+  find<{ className: string; onClick: () => void }>(render(), 'button', props => props.className === 'notes-row')!.onClick();
+  const field = find<{ value: string; onChange: (event: unknown) => void }>(render(), 'textarea')!;
+  expect(field.value).toBe('Old');
+  field.onChange({ target: { value: typed }, currentTarget: { style: {}, scrollHeight: 0 } });
+  expect(mock.saveItem).not.toHaveBeenCalled();
+  find<{ onSubmit: (form: unknown) => void }>(render(), QuickEditSheet as never)!.onSubmit({});
   await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-  expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith('coat', { status: 'ordered' });
-  expect(pills('status').selected).toBe('ordered');
-
-  mock.saveItem.mockRejectedValueOnce(new Error('Offline'));
-  pills('priority').onChange('want');
-  await vi.waitFor(() => expect(renderToStaticMarkup(render())).toContain('role="alert"'));
-  expect(mock.saveItem).toHaveBeenLastCalledWith('coat', { priority: 'want' });
-  expect(pills('priority').selected).toBe('must');
-  expect(refresh).toHaveBeenCalledOnce();
+  expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith('coat', { notes });
 });

@@ -120,10 +120,6 @@ textarea.auto-grow { min-height: 44px; max-height: 40dvh; resize: none; line-hei
 .input-with-pills { display: flex; align-items: center; gap: 8px; }
 .input-with-pills > input { flex: 1 1 0; }
 .input-with-pills > .form-pills { flex: none; flex-wrap: nowrap; }
-.name-quantity-row { display: flex; align-items: center; gap: 8px; }
-.name-quantity-row > .field { flex: 1 1 0; min-width: 0; }
-.name-quantity-row .quantity-stepper { flex: none; width: auto; grid-template-columns: auto 52px auto; gap: 4px; }
-.name-quantity-row .quantity-stepper input { padding-inline: 4px; }
 h2, h3 { overflow-wrap: anywhere; } h2 { font-family: 'Patrick Hand', cursive; font-size: 1.375rem; } h3 { font-size: 1rem; }
 .hint { font-size: .85rem; margin-top: 0; } .activity-bar { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; } .activity-bar .field { width: 100%; }
 .budget, .quick-add, .option-card { border: 1px solid var(--border); padding: 14px; border-radius: 10px; margin: 18px 0; }
@@ -556,6 +552,35 @@ body:has(.item-detail > .note-composer:not([hidden])) { padding-bottom: 0; }
 .item-edit-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .item-detail .item-edit-heading h1 { margin: 0; }
 .item-edit-heading button { display: grid; place-items: center; flex-shrink: 0; padding: 0; }
+/* Owner wish page: the photo sits as a thumbnail beside the name. */
+.wish-head { display: grid; grid-template-columns: minmax(0, 1fr); column-gap: .75rem; align-items: center; margin-bottom: .75rem; }
+.wish-head > * { grid-column: 1 / -1; min-width: 0; }
+.wish-head > .item-edit-heading { grid-row: 1; margin: 0; }
+.item-detail .wish-head h1, .item-detail .wish-head h2 { margin: 0; font-size: 1.5rem; overflow-wrap: anywhere; }
+.wish-head:has(> .photo-gallery) { grid-template-columns: clamp(4.5rem, 24%, 7rem) minmax(0, 1fr); }
+.wish-head:has(> .photo-gallery) > .item-edit-heading { grid-column: 2; }
+.wish-head > .photo-gallery.photo-gallery { grid-area: 1 / 1; align-self: start; margin: 0; }
+.wish-head .photo-hero { width: 100%; height: auto; aspect-ratio: 1; }
+.wish-head .photo-add { aspect-ratio: 1; min-height: 0; padding: .25rem; text-align: center; font-size: .875rem; }
+.wish-head .photo-thumbnails { gap: .375rem; margin-top: .375rem; }
+.wish-head .photo-thumbnails .photo-zoom { width: 2.75rem; }
+.wish-choice, .wish-quantity, .wish-notes, .other-stores { margin-block: .75rem; }
+.primary-store.primary-store { margin: .25rem 0 0; padding: .5rem 0 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.primary-store > p { margin-block: .25rem; }
+.store-link { display: inline-flex; align-items: center; min-height: 2.75rem; color: inherit; }
+.primary-store > .actions, .other-store > .actions { align-items: center; column-gap: 1rem; }
+.other-stores > .primary { width: 100%; }
+.other-store-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; }
+.store-open { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-width: 0; min-height: 3.25rem; text-align: start; overflow-wrap: anywhere; }
+.store-open > span { display: grid; min-width: 0; }
+.store-open > span:last-child { justify-items: end; text-align: end; }
+.store-open small { font-weight: 400; color: var(--muted); }
+.other-store > .hint { margin-block: .25rem; }
+.notes-row { display: grid; justify-items: start; gap: .25rem; width: 100%; padding: .5rem .75rem; text-align: start; }
+.notes-row > :first-child { font-weight: 600; }
+.notes-row .overview-notes { color: var(--muted); overflow-wrap: anywhere; }
+.remove-store, .remove-store > .danger { width: 100%; }
+.remove-store > .confirmation { margin: 0; }
 .chosen-store-summary {
   margin-bottom: 12px;
   padding: 8px 12px;
@@ -565,7 +590,7 @@ body:has(.item-detail > .note-composer:not([hidden])) { padding-bottom: 0; }
   box-shadow: var(--shadow-paper-1);
 }
 .chosen-store-summary h2 { margin: 0 0 4px; }
-.quick-edit-row, .quick-edit-where {
+.quick-edit-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 8px;
@@ -577,10 +602,9 @@ body:has(.item-detail > .note-composer:not([hidden])) { padding-bottom: 0; }
   border-radius: 0;
 }
 .quick-edit-row { background: transparent; text-align: start; }
+.price-row > :last-child { color: var(--text); font-size: 1.375rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .quick-edit-row:hover:not(:disabled) { background: var(--selected); }
 .quick-edit-row > :last-child { color: var(--muted); text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.quick-edit-where { font-weight: 600; }
-.quick-edit-where .quick-edit-segments { justify-self: end; }
 .quick-edit-segments { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--border-control); border-radius: 10px; }
 .quick-edit-segments button { border-color: transparent; padding-inline: 10px; border-radius: 7px; }
 :is(.option-form, .quick-edit-fields) > [aria-label="Where"] { justify-self: start; align-self: flex-start; }
@@ -611,11 +635,6 @@ body:has(.quick-edit-sheet[open]) { overflow: hidden; }
 .quick-edit-fields { display: grid; gap: 12px; justify-items: start; margin: 0; padding: 0; border: 0; }
 .quick-edit-fields > .field, .quick-edit-fields > .store-name-field, .quick-edit-fields > .form-row, .quick-edit-costs { width: 100%; }
 .quick-edit-costs > div { display: grid; gap: 8px; }
-.edit-details { margin-block: 16px; }
-.edit-details > summary { width: 100%; flex-wrap: wrap; border: 1px solid var(--border-control); }
-.edit-details > summary > span { color: var(--muted); }
-.edit-details > summary::after { margin-inline-start: auto; }
-.edit-details form { margin-top: 12px; }
 .wish-guide { list-style: none; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
 .wish-guide li, .save-notice { display: flex; align-items: center; gap: 8px; }
 .wish-guide li { min-height: 44px; }
@@ -623,8 +642,8 @@ body:has(.quick-edit-sheet[open]) { overflow: hidden; }
 .danger { color: var(--budget-warning); border-color: currentColor; }
 .confirmation-actions button.danger,
 .confirmation-actions button.danger:not(:disabled):hover { background: var(--budget-warning); border-color: var(--budget-warning); color: var(--surface); }
-.delete-item { border-top: 1px solid var(--border); }
-.delete-item > div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.delete-item { padding-top: .75rem; border-top: 1px solid var(--border); }
+.delete-item > .danger { width: 100%; }
 .save-notice { animation: fade-in var(--dur-fast) var(--ease-out), fade-away var(--dur-base) var(--ease-in) var(--notice-hold) forwards; overflow-wrap: anywhere; }
 .deletion-notice { display: flex; justify-content: space-between; margin-bottom: 8px; padding: 4px 4px 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--selected); }
 .deletion-notice:focus-within { animation: none; }
@@ -664,7 +683,7 @@ body:has(.quick-edit-sheet[open]) { overflow: hidden; }
   }
   .notebook h1, .notebook h2, .notebook h3 { margin-block: 8px 4px; }
   .notebook :is(.budget, .quick-add, .option-card, .chosen-store-summary, .item-overview) { padding: 8px; }
-  .notebook :is(.budget, .quick-add, .option-card, .chosen-store-summary, .edit-details, .photo-gallery) { margin-block: 6px 8px; }
+  .notebook :is(.budget, .quick-add, .option-card, .chosen-store-summary, .photo-gallery) { margin-block: 6px 8px; }
   .option-card > p { margin-block: 4px; }
   .option-card > .actions { margin-top: 6px; }
   .option-card > .tags:empty { display: none; }
@@ -674,7 +693,7 @@ body:has(.quick-edit-sheet[open]) { overflow: hidden; }
   .notebook .wish-card-copy { margin-top: 4px; }
   .notebook .wish-card-link, .notebook nav a { min-height: 44px; }
   .item-edit-heading { margin-bottom: 6px; }
-  .edit-details form, .option-form { margin-top: 8px; }
+  .option-form { margin-top: 8px; }
   .delete-item { margin-top: 12px; }
 }
 .skeleton-wish { padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
@@ -684,8 +703,6 @@ body:has(.quick-edit-sheet[open]) { overflow: hidden; }
 .skeleton-table .skeleton-wish { display: grid; grid-template-columns: 48px 2fr 1fr; gap: 12px; align-items: center; }
 .skeleton-table .skeleton-thumb { height: 44px; }
 .notebook .item-overview.in-chat { padding: 0; border: 0; background: none; box-shadow: none; }
-/* The open form already shows the notes. */
-div:has(> .edit-details[open]) + .overview-notes { display: none; }
 
 .choice-page h1 { margin: 0; }
 .choice-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }

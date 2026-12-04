@@ -1,17 +1,14 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode, type Ref } from 'react';
 import { hasPrice, shippingDraftPatch } from '../lib/money';
 import { emptyOption, saveItem, type OptionInput } from '../lib/shopping';
-import { extractShare, formatStoreShipping, prefillStore, safeUrl, storeTitle } from '../lib/stores';
+import { formatStoreShipping, safeUrl, storeTitle } from '../lib/stores';
 import type { Item, Option } from '../lib/types';
 import { FocusError, Icon, useFeedback } from './Feedback';
 import { QuickEditSheet } from './QuickEditSheet';
-import {
-  Field, OptionCostsFields, OptionLocationFields, StoreNameField,
-  linkInputProps, optionFields, optionLink, readStorePrice, saveStoreOption, useWrite, validateOptionLink,
-} from './ShoppingForms';
+import { Field, OptionCostsFields, optionFields, readStorePrice, saveStoreOption, useWrite } from './ShoppingForms';
 import { Segments } from './Segments';
 
-const titles = { name: 'Edit item name', price: 'Edit price', store: 'Edit store', link: 'Edit link', where: 'In person' };
+const titles = { name: 'Edit item name', price: 'Edit price' };
 type SheetField = keyof typeof titles;
 type OpenSheet = { field: SheetField; trigger: HTMLButtonElement; option?: Option };
 
@@ -36,40 +33,17 @@ function ItemSheet({ sheet, item, history, fx, busy, error, feedback, onClose, o
   const update = (patch: Partial<OptionInput>) => setChanges(current => ({
     ...current, ...shippingDraftPatch({ ...initial, ...current }, patch, fx),
   }));
-  let fields: ReactNode;
-
-  switch (field) {
-    case 'name':
-      fields = <Field label="Item name"><input required value={name} onChange={event => setName(event.target.value)} /></Field>;
-      break;
-    case 'price':
-      fields = <>
-        <Field label="Price"><input name="store-price" type="number" inputMode="decimal" min="0" step="any" required
-          defaultValue={initial.price > 0 ? initial.price : ''} /></Field>
-        <Segments label="Currency" choices={{ USD: 'USD', CNY: 'CNY' }} current={draft.currency} onChange={currency => update({ currency })} />
-        <details className="disclosure quick-edit-costs" onInvalid={event => { event.currentTarget.open = true; }}>
-          <summary>{draft.channel === 'in_person' ? 'More: tax' : 'More: tax, shipping'}</summary>
-          <div><OptionCostsFields draft={draft} history={history} update={update} /></div>
-        </details>
-      </>;
-      break;
-    case 'store':
-      fields = <StoreNameField value={draft.store} history={history} onChange={store => update({ store: store || null })} />;
-      break;
-    case 'link':
-      fields = <Field label="Product link or share text"><input {...linkInputProps} inputMode="url" value={draft.url ?? ''}
-        onChange={event => update(optionLink(draft, event.target.value, !initial.store?.trim()))}
-        onPaste={event => {
-          const { url } = extractShare(event.clipboardData.getData('text'));
-          if (!url) return;
-          event.preventDefault();
-          update(optionLink(draft, url, !initial.store?.trim()));
-        }} /></Field>;
-      break;
-    case 'where':
-      fields = <OptionLocationFields draft={draft} update={update} />;
-      break;
-  }
+  const fields = field === 'name'
+    ? <Field label="Item name"><input required value={name} onChange={event => setName(event.target.value)} /></Field>
+    : <>
+      <Field label="Price"><input name="store-price" type="number" inputMode="decimal" min="0" step="any" required
+        defaultValue={initial.price > 0 ? initial.price : ''} /></Field>
+      <Segments label="Currency" choices={{ USD: 'USD', CNY: 'CNY' }} current={draft.currency} onChange={currency => update({ currency })} />
+      <details className="disclosure quick-edit-costs" onInvalid={event => { event.currentTarget.open = true; }}>
+        <summary>{draft.channel === 'in_person' ? 'More: tax' : 'More: tax, shipping'}</summary>
+        <div><OptionCostsFields draft={draft} history={history} update={update} /></div>
+      </details>
+    </>;
 
   return <QuickEditSheet title={titles[field]} trigger={trigger} busy={busy} error={error} feedback={feedback} onClose={onClose}
     onSubmit={form => {
@@ -78,7 +52,7 @@ function ItemSheet({ sheet, item, history, fx, busy, error, feedback, onClose, o
     }}>{fields}</QuickEditSheet>;
 }
 
-export function ItemQuickEdit({ item, chosen, first, history, fx, refresh, afterHeading }: {
+export function ItemQuickEdit({ item, chosen, first, history, fx, refresh, afterHeading, nested, beforeStores, storeDetails, storeTrigger, onStore }: {
   item: Item;
   chosen?: Option;
   first?: Option;
@@ -86,6 +60,12 @@ export function ItemQuickEdit({ item, chosen, first, history, fx, refresh, after
   fx: number;
   refresh: () => Promise<void>;
   afterHeading?: ReactNode;
+  /** The page already has a title above, as in the Together chat. */
+  nested?: boolean;
+  beforeStores?: ReactNode;
+  storeDetails?: ReactNode;
+  storeTrigger?: Ref<HTMLButtonElement>;
+  onStore: (option: Option | undefined, trigger: HTMLButtonElement) => void;
 }) {
   const [sheet, setSheet] = useState<OpenSheet | null>(null);
   const pendingOption = useRef<Option | undefined>(undefined);
@@ -93,27 +73,22 @@ export function ItemQuickEdit({ item, chosen, first, history, fx, refresh, after
   const notice = useFeedback();
   const pending = pendingOption.current;
   const option = (pending && (!chosen || chosen.id === pending.id) ? pending : chosen) ?? first;
+  const Heading = nested ? 'h2' : 'h1';
 
-  function open(field: SheetField, trigger: HTMLButtonElement, target = option) {
+  function open(field: SheetField, trigger: HTMLButtonElement) {
     write.clearError();
     notice.clear();
-    setSheet({ field, trigger, option: target });
+    setSheet({ field, trigger, option });
   }
 
   async function saveStore(patch: Partial<OptionInput>) {
     const previous = option;
-    const draft = { ...(previous ? optionFields(previous) : emptyOption()), ...patch };
-    if (sheet?.field === 'link') validateOptionLink(draft.url);
-    const input = 'store' in patch && sheet?.field === 'store'
-      ? prefillStore({ ...draft, channel: previous?.channel ?? null }, draft.store ?? '', history)
-      : draft;
-    const saved = await saveStoreOption(item.id, input, previous);
+    const saved = await saveStoreOption(item.id, { ...(previous ? optionFields(previous) : emptyOption()), ...patch }, previous);
     // Keep the row ID if choosing it or refreshing fails after the write.
     pendingOption.current = saved;
     if (chosen?.id !== saved.id) await saveItem(item.id, { chosen_option_id: saved.id });
     await refresh();
     pendingOption.current = undefined;
-    return saved;
   }
 
   function save(action: () => Promise<void>) {
@@ -124,41 +99,27 @@ export function ItemQuickEdit({ item, chosen, first, history, fx, refresh, after
     });
   }
 
-  function changeWhere(channel: Option['channel'], trigger: HTMLButtonElement) {
-    if (chosen?.channel === channel && !pendingOption.current) {
-      if (channel === 'in_person') open('where', trigger);
-      return;
-    }
-    notice.clear();
-    void write.run(async () => {
-      const saved = await saveStore({ channel });
-      if (channel === 'in_person') open('where', trigger, saved);
-      notice.show();
-    });
-  }
-
-  function row(field: 'price' | 'store' | 'link', label: string, value: string) {
-    return <button type="button" className="quick-edit-row" disabled={write.busy} aria-haspopup="dialog"
-      onClick={event => open(field, event.currentTarget)}><span>{label}</span><span>{value}</span></button>;
-  }
-
   return <>
-    <div className="item-edit-heading">
-      <h1>{item.name}</h1>
-      <button type="button" aria-label="Edit item name" aria-haspopup="dialog" disabled={write.busy}
-        onClick={event => open('name', event.currentTarget)}><Icon kind="edit" /></button>
-    </div>
-    {afterHeading}
-    <section className="chosen-store-summary" aria-label={chosen ? 'Chosen store' : 'Store details'}>
-      <h2>{chosen ? 'Chosen store' : option ? 'First store' : 'Store details'}</h2>
-      {row('price', 'Price', option && hasPrice(option) ? formatStoreShipping(option.price, option.currency) : 'Add price')}
-      {row('store', 'Store', option && (option.store?.trim() || safeUrl(option.url)) ? storeTitle(option) : 'Add store')}
-      {row('link', 'Link', option?.url ?? 'Add link')}
-      <div className="quick-edit-where">
-        <span>Where</span>
-        <Segments label="Where" choices={{ online: 'Online', in_person: 'In person' }} current={option?.channel}
-          busy={write.busy} onChange={changeWhere} />
+    <div className="wish-head">
+      <div className="item-edit-heading">
+        <Heading>{item.name}</Heading>
+        <button type="button" aria-label="Edit item name" aria-haspopup="dialog" disabled={write.busy}
+          onClick={event => open('name', event.currentTarget)}><Icon kind="edit" /></button>
       </div>
+      {afterHeading}
+    </div>
+    {beforeStores}
+    <section className="chosen-store-summary" aria-label={chosen ? 'Chosen store' : 'Store details'}>
+      <h2>{chosen ? 'Buying from' : option ? 'First store' : 'Store details'}</h2>
+      <button type="button" className="quick-edit-row price-row" disabled={write.busy} aria-haspopup="dialog"
+        onClick={event => open('price', event.currentTarget)}>
+        <span>Price</span><span>{option && hasPrice(option) ? formatStoreShipping(option.price, option.currency) : 'Add price'}</span>
+      </button>
+      <button type="button" className="quick-edit-row store-edit-row" ref={storeTrigger} disabled={write.busy} aria-haspopup="dialog"
+        onClick={event => onStore(option, event.currentTarget)}>
+        <span>Store</span><span>{option && (option.store?.trim() || safeUrl(option.url)) ? storeTitle(option) : 'Add store'}</span>
+      </button>
+      {storeDetails}
       {!sheet && notice.feedback}
       {!sheet && write.error && <FocusError message={write.error} />}
     </section>
@@ -169,6 +130,6 @@ export function ItemQuickEdit({ item, chosen, first, history, fx, refresh, after
         await saveItem(item.id, { name });
         await refresh();
       })}
-      onOption={patch => save(async () => { await saveStore(patch); })} />}
+      onOption={patch => save(() => saveStore(patch))} />}
   </>;
 }

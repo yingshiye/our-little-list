@@ -4,7 +4,7 @@ import { emptyOption } from '../lib/shopping';
 import type { Item, Option } from '../lib/types';
 import { ItemQuickEdit } from './ItemQuickEdit';
 import { QuickEditSheet } from './QuickEditSheet';
-import { OptionCostsFields, StoreNameField } from './ShoppingForms';
+import { OptionCostsFields } from './ShoppingForms';
 import { Segments } from './Segments';
 
 type HookScope = { state: unknown[]; refs: { current: unknown }[] };
@@ -69,7 +69,8 @@ function setup(chosen?: Option, first?: Option, history = [option]) {
   const editorScope = { state: [], refs: [] };
   const fieldScope = { state: [], refs: [] };
   const dialogScope = { state: [], refs: [] };
-  const editor = () => render(editorScope, () => ItemQuickEdit({ item, chosen, first, history, fx: 7.2, refresh }));
+  const onStore = vi.fn();
+  const editor = () => render(editorScope, () => ItemQuickEdit({ item, chosen, first, history, fx: 7.2, refresh, onStore }));
   function open(label: string) {
     const button = find(editor(), (type, props) => type === 'button' &&
       (props['aria-label'] === label || Boolean(find(props.children as ReactNode, (tag, child) => tag === 'span' && child.children === label))));
@@ -94,7 +95,7 @@ function setup(chosen?: Option, first?: Option, history = [option]) {
       currentTarget: { querySelector: () => input && { valueAsNumber: price ?? Number(input.props.defaultValue) } },
     });
   }
-  return { editor, open, fields, dialog, refresh, submit };
+  return { editor, open, fields, dialog, refresh, submit, onStore };
 }
 
 beforeEach(() => {
@@ -181,67 +182,11 @@ it('edits and chooses the first existing option when none is chosen', async () =
   expect(mock.saveItem).toHaveBeenCalledExactlyOnceWith('item', { chosen_option_id: option.id });
 });
 
-it('extracts a pasted share URL and fills in the store and currency', async () => {
-  const editor = setup({ ...option, store: null, shipping_amount: 2 });
-  editor.open('Link');
-  const input = find(editor.fields(), type => type === 'input')!;
-  expect(input.props).toMatchObject({ autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false, inputMode: 'url' });
-  const preventDefault = vi.fn();
-  (input.props.onPaste as (event: unknown) => void)({
-    clipboardData: { getData: () => '\u3010\u6dd8\u5b9d\u3011\u9650\u65f6\u4f18\u60e0\nhttps://m.tb.cn/h.abc\n\u70b9\u51fb\u94fe\u63a5\u76f4\u63a5\u6253\u5f00' },
-    preventDefault,
-  });
-  expect(preventDefault).toHaveBeenCalledOnce();
-  expect(find(editor.fields(), type => type === 'input')?.props.value).toBe('https://m.tb.cn/h.abc');
-  editor.submit();
-  await vi.waitFor(() => expect(editor.refresh).toHaveBeenCalledOnce());
-  expect(mock.saveOption.mock.calls[0][1]).toMatchObject({ store: 'Taobao', currency: 'CNY', url: 'https://m.tb.cn/h.abc' });
-  expect(mock.saveOption.mock.calls[0][1]).toMatchObject({ price: 20, shipping_amount: 14.4, shipping_currency: 'CNY' });
-});
-
-it.each([
-  [false, 'https://a.co/coat', 'USD', 1.39],
-  [true, 'https://m.tb.cn/h.abc', 'CNY', 10],
-] as const)('saves shipping after a typed link changes the price currency (switched back: %s)', async (switchedBack, url, currency, shipping_amount) => {
-  const cny = { ...option, currency: 'CNY' as const, shipping_amount: 10 };
-  const editor = setup(cny);
-  editor.open('Link');
-  const changeLink = (value: string) => {
-    const input = find(editor.fields(), type => type === 'input')!;
-    (input.props.onChange as (event: unknown) => void)({ target: { value } });
-  };
-  changeLink('https://a.co/coat');
-  if (switchedBack) changeLink(url);
-  editor.submit();
-  await vi.waitFor(() => expect(editor.refresh).toHaveBeenCalledOnce());
-  expect(mock.saveOption).toHaveBeenCalledExactlyOnceWith('item', expect.objectContaining({
-    url, price: 20, currency, shipping_amount, shipping_currency: currency,
-  }), cny);
-});
-
-it('filters store suggestions as you type and saves the name picked in the sheet', async () => {
-  const history = ['Amazon', 'Best Buy', 'Costco', 'Nordstrom', 'Target', 'Tmall', 'Walmart'].map(store => ({ ...option, store }));
-  const editor = setup({ ...option, store: null }, undefined, history);
-  editor.open('Store');
-  const store = () => StoreNameField(find(editor.fields(), type => type === StoreNameField)!.props as ComponentProps<typeof StoreNameField>);
-  const input = () => find(store(), type => type === 'input')!.props;
-  const suggestions = () => find(store(), (_type, props) => props['aria-label'] === 'Previously used stores')!.props.children as ReactNode[];
-  expect(suggestions()).toHaveLength(6);
-  expect(input().list).toBeUndefined();
-  expect(find(store(), type => type === 'datalist')).toBeUndefined();
-
-  (input().onChange as (event: unknown) => void)({ target: { value: ' urg ' } });
-  expect(find(store(), (_type, props) => props['aria-label'] === 'Previously used stores')).toBeUndefined();
-  (input().onChange as (event: unknown) => void)({ target: { value: ' ARG ' } });
-  expect(suggestions()).toHaveLength(1);
-  const chip = find(suggestions(), type => type === 'button')!;
-  expect(chip.props).toMatchObject({ type: 'button', children: 'Target' });
-  (chip.props.onClick as () => void)();
-
-  expect(input().value).toBe('Target');
-  editor.submit();
-  await vi.waitFor(() => expect(editor.refresh).toHaveBeenCalledOnce());
-  expect(mock.saveOption.mock.calls[0][1]).toMatchObject({ store: 'Target' });
+it.each([[option, undefined], [undefined, option], [undefined, undefined]])('hands the shown store to the full store editor', (chosen, first) => {
+  const editor = setup(chosen, first);
+  const trigger = editor.open('Store');
+  expect(editor.onStore).toHaveBeenCalledExactlyOnceWith(chosen ?? first, trigger);
+  expect(find(editor.editor(), (_type, props) => Boolean(props.sheet))).toBeUndefined();
 });
 
 it('reuses a new option if choosing it fails and the user retries', async () => {

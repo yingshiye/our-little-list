@@ -26,7 +26,13 @@ export function QuickEditSheet({ title, trigger, initialFocus = 'input, select, 
     const view = dialog.ownerDocument?.defaultView;
     const [x, y] = view ? [view.scrollX, view.scrollY] : [0, 0];
     dialog.showModal();
-    dialog.querySelector<HTMLElement>(initialFocus)?.focus({ preventScroll: true });
+    const field = dialog.querySelector<HTMLElement>(initialFocus);
+    field?.focus({ preventScroll: true });
+    // Longer text is usually added to, so start after what is already there.
+    if (field && field.tagName === 'TEXTAREA') {
+      const area = field as HTMLTextAreaElement;
+      area.setSelectionRange(area.value.length, area.value.length);
+    }
     return () => {
       dialog.close();
       if (view) {
