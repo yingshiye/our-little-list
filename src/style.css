@@ -1003,6 +1003,8 @@ body:has(.trip-dialog[open]) { overflow: hidden; }
   .notebook:has(.spread) > :is(header, nav) { display: flex; }
   .notebook:has(.spread) > nav { display: grid; max-width: calc(50% - .75rem); }
   .notebook:has(.spread) > nav a:first-child { min-height: 2.9375rem; margin-bottom: -1px; background: var(--surface); color: var(--text); }
+  /* With a wish open no tab is active, so the first tab draws the owner's stripe itself. */
+  .notebook:has(.spread) > nav a:first-child:not(.active)::after { content: ''; position: absolute; inset: 0 0 auto; height: .375rem; background: var(--personal, var(--accent)); }
   .spread { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 1.5rem; }
   .leaf { min-width: 0; }
   .leaf-list { position: sticky; top: 0; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
@@ -1016,8 +1018,8 @@ body:has(.trip-dialog[open]) { overflow: hidden; }
 @media (min-width: 744px) and (min-height: 600px) {
   .trip-quick-add { position: static; margin-bottom: .5rem; padding: 0; border: 0; background: none; }
   body:has(.trips-page .trip-quick-add), body:has(.trips-page section:not([hidden]) .trip-quick-add), body:has(.trips-page section:not([hidden]) .trip-who) { padding-bottom: calc(1.5rem + env(safe-area-inset-bottom)); }
-  .trip-dialog { width: min(70%, 32rem); inset: 0 0 var(--sheet-keyboard, 0px); margin: auto; border-radius: 1.375rem; }
-  .quick-edit-sheet { inset: 0 0 var(--sheet-keyboard, 0px); height: fit-content; margin: auto; border-radius: 1.375rem; }
+  .trip-dialog { width: min(70%, 32rem); inset: var(--sheet-top, 0px) 0 var(--sheet-keyboard, 0px); margin: auto; border-radius: 1.375rem; }
+  .quick-edit-sheet { inset: var(--sheet-top, 0px) 0 var(--sheet-keyboard, 0px); height: fit-content; margin: auto; border-radius: 1.375rem; }
 }
 /* iPad landscape: the plan stays open on the left while the lists sit beside it. */
 @media (min-width: 60rem) and (min-height: 37.5rem) {

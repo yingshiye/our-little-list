@@ -27,6 +27,8 @@ export function useKeyboardInset(ref: RefObject<HTMLElement | null>) {
     const follow = () => {
       const offset = viewport.scale === 1 ? view.innerHeight - viewport.height - viewport.offsetTop : 0;
       element.style.setProperty('--sheet-keyboard', `${Math.max(0, offset)}px`);
+      // iOS can also shift the page up under the keyboard; centered sheets must start below that.
+      element.style.setProperty('--sheet-top', `${viewport.scale === 1 ? Math.max(0, viewport.offsetTop) : 0}px`);
       element.style.setProperty('--sheet-viewport-height', `${viewport.height}px`);
     };
     follow();
