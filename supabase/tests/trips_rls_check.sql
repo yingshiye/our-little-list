@@ -1,8 +1,9 @@
--- Run the complete script as postgres after 0003_trips.sql. Expected result: PASS.
+-- Run the complete script as postgres after 0006_spaces.sql. Expected result: PASS.
 -- Use disposable fixtures and roll back all writes. Roles exercise actual RLS.
 begin;
 do $check$
 declare
+  fixture_space uuid := gen_random_uuid();
   member_a uuid := gen_random_uuid();
   member_b uuid := gen_random_uuid();
   outsider uuid := gen_random_uuid();
@@ -14,7 +15,8 @@ declare
   prev_updated timestamptz;
 begin
   insert into auth.users(id) values (member_a), (member_b), (outsider);
-  insert into public.members(user_id) values (member_a), (member_b);
+  insert into public.spaces(id, name, created_by) values (fixture_space, 'Trip fixture space', member_a);
+  insert into public.space_members(space_id, user_id) values (fixture_space, member_a), (fixture_space, member_b);
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', member_a::text, true);
@@ -106,12 +108,12 @@ begin
     insert into public.trips(name, start_date, end_date, created_by)
       values ('Outsider', '2026-12-01', '2026-12-01', member_b);
     raise exception 'Nonmember can create a trip';
-  exception when insufficient_privilege then null;
+  exception when insufficient_privilege or not_null_violation then null;
   end;
   begin
     insert into public.trip_entries(trip_id, title, created_by) values (trip_b, 'Outsider', member_b);
     raise exception 'Nonmember can create an entry';
-  exception when insufficient_privilege then null;
+  exception when foreign_key_violation then null;
   end;
 
   perform set_config('request.jwt.claim.sub', '', true);

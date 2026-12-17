@@ -10,6 +10,11 @@ const pendingUrls = new Map<string, Promise<string | undefined>>();
 const pendingWrites = new Map<string, Promise<unknown>>();
 const pendingCleanup = new Map<string, () => Promise<void>>();
 
+export function clearSignedPhotoUrls() {
+  signedCache.clear();
+  pendingUrls.clear();
+}
+
 export async function loadPhotos(): Promise<Photo[]> {
   const photos: Photo[] = [];
   for (let offset = 0; ; offset += pageSize) {

@@ -2,6 +2,7 @@ export type Animal = 'bunny' | 'cat' | 'dog' | 'bear';
 export type Currency = 'USD' | 'CNY';
 type Created = { created_at: string };
 export type Member = Created & { user_id: string };
+export type SpaceMember = Member & { space_id: string; role: string };
 export type Profile = Member & { display_name: string; animal: Animal; color: string };
 export type ProfileInput = Pick<Profile, 'display_name' | 'animal' | 'color'>;
 export type List = Created & { id: string; name: string; fx_cny_per_usd: number; default_tax_rate: number; created_by: string };

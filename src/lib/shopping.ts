@@ -29,8 +29,8 @@ export type BudgetInput = Pick<Budget, 'amount_usd' | 'forwarding_amount' | 'for
 export async function saveBudget(listId: string, userId: string, input: BudgetInput) {
   const { error } = await client().from('budgets').upsert({ ...input, list_id: listId, user_id: userId }); check(error);
 }
-export async function createList(userId: string, input: ListInput, amount: number): Promise<List> {
-  const { data, error } = await client().from('lists').insert({ ...input, created_by: userId }).select().single(); check(error);
+export async function createList(userId: string, spaceId: string, input: ListInput, amount: number): Promise<List> {
+  const { data, error } = await client().from('lists').insert({ ...input, created_by: userId, space_id: spaceId }).select().single(); check(error);
   try { await saveBudget(data.id, userId, { amount_usd: amount, forwarding_amount: null, forwarding_currency: null, forwarding_paid: false }); }
   catch (error) {
     const cleanup = await client().from('lists').delete().eq('id', data.id);

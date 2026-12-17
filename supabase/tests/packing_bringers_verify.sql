@@ -1,8 +1,9 @@
--- Run the entire script as postgres after 0005_packing_bringers.sql. Expected result: PASS.
+-- Run the entire script as postgres after 0006_spaces.sql. Expected result: PASS.
 -- The fixture and all changes are rolled back.
 begin;
 do $check$
 declare
+  fixture_space uuid := gen_random_uuid();
   member_a uuid := gen_random_uuid();
   member_b uuid := gen_random_uuid();
   outsider uuid := gen_random_uuid();
@@ -11,7 +12,8 @@ declare
   saved jsonb;
 begin
   insert into auth.users(id) values (member_a), (member_b), (outsider);
-  insert into public.members(user_id) values (member_a), (member_b);
+  insert into public.spaces(id, name, created_by) values (fixture_space, 'Trip fixture space', member_a);
+  insert into public.space_members(space_id, user_id) values (fixture_space, member_a), (fixture_space, member_b);
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', member_a::text, true);
@@ -85,7 +87,7 @@ begin
   begin
     perform public.edit_trip_packing_item(packed, p_bringers => array[member_a]);
     raise exception 'A nonmember can edit a packing item';
-  exception when insufficient_privilege then null;
+  exception when no_data_found then null;
   end;
 
   perform set_config('request.jwt.claim.sub', '', true);

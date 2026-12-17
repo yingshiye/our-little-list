@@ -55,8 +55,8 @@ export async function loadTripLists(tripIds: string[]): Promise<Map<string, Trip
   }
 }
 
-export async function loadTripPartner(userId: string): Promise<string | undefined> {
-  const { data, error, status } = await client().from('members').select('user_id').neq('user_id', userId).limit(1);
+export async function loadTripPartner(userId: string, spaceId: string): Promise<string | undefined> {
+  const { data, error, status } = await client().from('space_members').select('user_id').eq('space_id', spaceId).neq('user_id', userId).limit(1);
   if (error) throw await postgrestError(error, status);
   return (data as Pick<Member, 'user_id'>[])[0]?.user_id;
 }

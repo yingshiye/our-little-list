@@ -270,7 +270,7 @@ it('confirms successful activity settings saves for three seconds and reports sa
   const onSaved = vi.fn().mockResolvedValue(undefined);
   const render = () => {
     mock.stateIndex = mock.refIndex = 0;
-    return ActivityForm({ list, activities: [list], userId: 'owner', onSaved });
+    return ActivityForm({ list, spaceId: 'space-a', activities: [list], userId: 'owner', onSaved });
   };
   function submit() {
     const { onSubmit } = find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!;
@@ -309,7 +309,7 @@ it.each([false, true])('reports a duplicate activity name before writing (rename
   const onSaved = vi.fn();
   const render = () => {
     mock.stateIndex = mock.refIndex = 0;
-    return ActivityForm({ list, activities: [existing, ...(list ? [list] : [])], userId: 'owner', onSaved });
+    return ActivityForm({ list, spaceId: 'space-a', activities: [existing, ...(list ? [list] : [])], userId: 'owner', onSaved });
   };
 
   find<{ onSubmit: (event: FormEvent) => void }>(render(), 'form')!.onSubmit({

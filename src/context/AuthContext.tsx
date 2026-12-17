@@ -1,13 +1,14 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { storedSessionUserId, supabase } from '../lib/supabase';
-import { loadAccount } from '../lib/account';
+import { loadAccount, MultipleSpacesError } from '../lib/account';
 import { clearOfflineCache, offlineCacheEpoch, readCachedAccount, saveCachedAccount } from '../lib/offline-cache';
 import { browserOffline, isCredentialError, isNetworkError, offlineFallbackDelay } from '../lib/offline-network';
 import { useSlowLoad } from '../components/Loading';
+import { clearSignedPhotoUrls } from '../lib/photos';
 import type { Profile } from '../lib/types';
 
-export type AuthState = { loading: boolean; userId: string | null; member: boolean; profile: Profile | null; partner: Profile | null; error: string; offline?: boolean };
-export const initialAuth: AuthState = { loading: true, userId: null, member: false, profile: null, partner: null, error: '' };
+export type AuthState = { loading: boolean; userId: string | null; spaceId: string | null; spaceName: string | null; member: boolean; profile: Profile | null; partner: Profile | null; error: string; offline?: boolean };
+export const initialAuth: AuthState = { loading: true, userId: null, spaceId: null, spaceName: null, member: false, profile: null, partner: null, error: '' };
 export const AuthContext = createContext<{ state: AuthState; setProfile: (p: Profile) => void; retry: () => void; rejectCredentials?: () => void; slow?: boolean } | null>(null);
 
 function hasLoadedAccount(state: AuthState, userId: string | null) {
@@ -18,6 +19,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>(() => supabase ? initialAuth : { ...initialAuth, loading: false, error: 'Supabase is not configured.' });
   const [attempt, setAttempt] = useState(0);
   const rejectCredentials = useRef<() => void>(() => {});
+  const verifiedSpace = useRef<string | null>(null);
   const slow = useSlowLoad(state.loading, attempt);
   useEffect(() => {
     if (!supabase) return;
@@ -33,6 +35,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearTimeout(timer);
       clearTimeout(retryTimer);
       userId = null;
+      verifiedSpace.current = null;
+      clearSignedPhotoUrls();
       clearOfflineCache();
       setState({ ...initialAuth, loading: false });
     }
@@ -76,9 +80,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setState(previous => hasLoadedAccount(previous, id) ? previous : { ...initialAuth, userId: id });
         const account = await loadAccount(id);
         if (!active || current !== version || cacheEpoch !== offlineCacheEpoch()) return;
-        if (account.member) saveCachedAccount(id, { ...account, member: true });
-        else clearOfflineCache(id);
-        setState({ ...initialAuth, ...account, userId: id, loading: false });
+        const lastSpace = verifiedSpace.current ?? readCachedAccount(id)?.spaceId;
+        if (!account.member || (lastSpace && lastSpace !== account.spaceId)) clearOfflineCache(id);
+        if (verifiedSpace.current !== account.spaceId) clearSignedPhotoUrls();
+        verifiedSpace.current = account.spaceId;
+        if (account.member) {
+          const { spaceId, spaceName, profile, partner } = account;
+          saveCachedAccount(id, { member: true, spaceId, spaceName, profile, partner });
+        }
+        setState({ ...initialAuth, userId: id, loading: false, member: account.member,
+          spaceId: account.spaceId, spaceName: account.spaceName, profile: account.profile, partner: account.partner });
       } catch (error) {
         if (!active || current !== version) return;
         if (isCredentialError(error)) {
@@ -86,7 +97,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
             ? error.message : 'Could not load your account.';
-          if (isNetworkError(error) || browserOffline()) {
+          if (error instanceof MultipleSpacesError) {
+            verifiedSpace.current = null;
+            clearSignedPhotoUrls();
+            if (userId) clearOfflineCache(userId);
+            setState({ ...initialAuth, userId, loading: false, error: message });
+          } else if (isNetworkError(error) || browserOffline()) {
             fallback(userId, message, browserOffline());
             if (userId && !browserOffline() && typeof document !== 'undefined') retryTimer = setTimeout(() => {
               if (current === version && document.visibilityState === 'visible') void verify();
@@ -105,7 +121,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event === 'INITIAL_SESSION') return;
       if (event === 'SIGNED_OUT' || !session) { leave(); return; }
       if (userId !== session.user.id) {
+        if (userId) clearOfflineCache(userId);
         userId = session.user.id;
+        verifiedSpace.current = null;
+        clearSignedPhotoUrls();
         version++;
         setState({ ...initialAuth, userId });
       }
@@ -147,8 +166,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
   const accountEpoch = offlineCacheEpoch();
   function setProfile(profile: Profile) {
-    if (accountEpoch === offlineCacheEpoch() && state.userId === profile.user_id && state.member) {
-      saveCachedAccount(profile.user_id, { member: true, profile, partner: state.partner });
+    const { spaceId, spaceName, partner } = state;
+    if (accountEpoch === offlineCacheEpoch() && state.userId === profile.user_id && state.member && spaceId && spaceName) {
+      saveCachedAccount(profile.user_id, { member: true, spaceId, spaceName, profile, partner });
       setState(s => ({ ...s, profile }));
     }
   }

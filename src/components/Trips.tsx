@@ -102,7 +102,7 @@ function ReadStatus({ ready, error, retry, loading }: {
   return null;
 }
 
-export function TripListPage({ userId }: { userId: string }) {
+export function TripListPage({ userId, spaceId }: { userId: string; spaceId: string }) {
   const { feed, error, offline, reload, refreshOnOpen, apply, canWrite } = useOfflineTrips();
   useEffect(refreshOnOpen, [refreshOnOpen]);
   const data = feed?.trips;
@@ -129,7 +129,7 @@ export function TripListPage({ userId }: { userId: string }) {
         </span>
       </Link></li>)}
     </ul>}
-    {creating && <TripForm userId={userId} onClose={() => setCreating(false)} onSaved={trip => {
+    {creating && <TripForm userId={userId} spaceId={spaceId} onClose={() => setCreating(false)} onSaved={trip => {
       apply(trip.id, () => ({ trip, entries: [], lists: emptyTripLists }));
       setCreating(false);
       navigate(`/trips/${trip.id}`);
@@ -199,7 +199,7 @@ function TripTabs({ view, wide, onChange }: { view: TripView; wide: boolean; onC
 export function TripPage({ id, userId }: { id: string; userId: string }) {
   const load = useCallback(() => loadTrip(id), [id]);
   const { feed, offline, error, reload, refreshOnOpen, apply, saved, shellReady, canWrite } = useOfflineTrips();
-  const { state: { partner, profile } } = useAuth();
+  const { state: { partner, profile, spaceId } } = useAuth();
   useEffect(refreshOnOpen, [refreshOnOpen]);
   const [editor, setEditor] = useState<TripEditor | null>(null);
   const [chosenView, setView] = useState<TripView>(() => readTripView(id));
@@ -218,7 +218,7 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
   const history = useTripRead<TripData | null>(archived && !offline ? load : undefined, 'Could not load this trip.');
   const data = archived && history.data !== undefined ? history.data
     : detail ?? (offline ? history.data : feed && !knownTrip ? null : undefined);
-  const findPartner = useCallback(() => loadTripPartner(userId), [userId]);
+  const findPartner = useCallback(() => loadTripPartner(userId, spaceId!), [userId, spaceId]);
   const partnerLookup = useTripRead(!partner && !offline && view !== 'plan' ? findPartner : undefined, 'Could not load your partner.');
   const people = {
     me: userId, partner: partner?.user_id ?? partnerLookup.data, partnerName: partner?.display_name || 'Partner',
@@ -357,7 +357,7 @@ export function TripPage({ id, userId }: { id: string; userId: string }) {
         onAdd={onAddExpense} onEntry={onEdit}
         onExpense={offline ? undefined : row => { if (canWrite()) setEditor({ type: 'list', list: { kind: 'expenses', row } }); }} />}
     </>}
-    {editor?.type === 'trip' && <TripForm trip={editor.trip} userId={userId} onClose={close} onSaved={saved => {
+    {editor?.type === 'trip' && <TripForm trip={editor.trip} userId={userId} spaceId={spaceId!} onClose={close} onSaved={saved => {
       if (archived) history.apply(current => current ? { ...current, trip: saved } : current);
       if (data) apply(id, (current = data) => ({ ...current, trip: saved }));
       close();

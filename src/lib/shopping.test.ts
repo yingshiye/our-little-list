@@ -37,7 +37,7 @@ it('rejects invalid links before writing an option and preserves an untouched le
   await saveOption('i', { ...input, price: 12 }, previous);
   expect(db.calls[0]).toMatchObject({ verb: 'update', payload: { url: input.url, price: 12 } });
 });
-it('creates an activity and the current user budget', async () => { await createList('u', { name: 'Sale', fx_cny_per_usd: 7.2, default_tax_rate: 8 }, 600); expect(db.calls[0].payload?.created_by).toBe('u'); expect(db.calls[1].payload).toMatchObject({ user_id: 'u', amount_usd: 600, list_id: 'created' }); });
+it('creates an activity and the current user budget', async () => { await createList('u', 'space-a', { name: 'Sale', fx_cny_per_usd: 7.2, default_tax_rate: 8 }, 600); expect(db.calls[0].payload).toMatchObject({ created_by: 'u', space_id: 'space-a' }); expect(db.calls[1].payload).toMatchObject({ user_id: 'u', amount_usd: 600, list_id: 'created' }); });
 
 it.each([
   [6, 'CNY'], [0, 'CNY'], [null, null],
@@ -58,7 +58,7 @@ it.each([
     { data: null, error: { message: 'Budget write denied.' } },
     { data: null, error: cleanupError },
   );
-  await expect(createList('u', { name: 'Sale', fx_cny_per_usd: 7.2, default_tax_rate: 8 }, 600))
+  await expect(createList('u', 'space-a', { name: 'Sale', fx_cny_per_usd: 7.2, default_tax_rate: 8 }, 600))
     .rejects.toThrow(message);
   expect(db.calls.map(({ table, verb }) => [table, verb])).toEqual([
     ['lists', 'insert'], ['budgets', 'upsert'], ['lists', 'delete'],

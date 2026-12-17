@@ -63,8 +63,8 @@ export function TripFormActions({ busy, offline, onClose, error, label = 'Save' 
   </>;
 }
 
-export function TripForm({ trip, userId, onSaved, onClose }: {
-  trip?: Trip; userId: string; onSaved: (trip: Trip) => void; onClose: () => void;
+export function TripForm({ trip, userId, spaceId, onSaved, onClose }: {
+  trip?: Trip; userId: string; spaceId: string; onSaved: (trip: Trip) => void; onClose: () => void;
 }) {
   const [where, setWhere] = useState(trip?.name ?? '');
   const [start, setStart] = useState(trip?.start_date ?? '');
@@ -82,7 +82,7 @@ export function TripForm({ trip, userId, onSaved, onClose }: {
         budget_usd: optionalAmount(budget, 'Budget'),
       };
       validateTrip(input);
-      onSaved(trip ? await editTrip(trip.id, trip, input) : await createTrip(userId, input));
+      onSaved(trip ? await editTrip(trip.id, trip, input) : await createTrip(userId, spaceId, input));
     });
   }
 

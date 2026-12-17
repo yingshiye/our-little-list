@@ -56,11 +56,11 @@ function changeTrip(feed: TripFeed | undefined, id: string, change: TripChange):
   return { trips, details };
 }
 
-export function OfflineTripsProvider({ userId, children }: { userId: string; children: ReactNode }) {
+export function OfflineTripsProvider({ userId, spaceId, children }: { userId: string; spaceId: string; children: ReactNode }) {
   const { state: auth, retry, rejectCredentials } = useAuth();
   const inTrips = useMatch('/trips/*') !== null;
   const [state, setState] = useState<OfflineTripState>(() => {
-    const saved = readCachedTrips(userId);
+    const saved = readCachedTrips(userId, spaceId);
     const offline = Boolean(auth.offline || browserOffline());
     return { feed: offline ? fromCache(saved) : undefined, offline, saved, error: '' };
   });
@@ -79,12 +79,12 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
   credentialHandler.current = rejectCredentials;
 
   const useCache = useCallback(() => {
-    const saved = readCachedTrips(userId);
+    const saved = readCachedTrips(userId, spaceId);
     readOnly.current = true;
     const next = { feed: latest.current.feed ?? fromCache(saved), offline: true, saved, error: '' };
     latest.current = next;
     setState(next);
-  }, [userId]);
+  }, [userId, spaceId]);
 
   const reportFailure = useCallback<OfflineTripAccess['reportFailure']>(error => {
     if (epoch.current !== offlineCacheEpoch()) return 'handled';
@@ -117,7 +117,7 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
     }
     const isCurrent = () => current === request.current && currentEpoch === offlineCacheEpoch();
     const timer = setTimeout(() => {
-      if (isCurrent() && (latest.current.feed || readCachedTrips(userId))) useCache();
+      if (isCurrent() && (latest.current.feed || readCachedTrips(userId, spaceId))) useCache();
     }, offlineFallbackDelay);
     setState(previous => previous.error ? { ...previous, error: '' } : previous);
     void loadTrips().then(async trips => {
@@ -135,7 +135,7 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
       for (const { id, change } of read.changes) {
         if (feed.details.some(row => row.trip.id === id)) feed = changeTrip(feed, id, change);
       }
-      const saved = lists ? saveCachedTrips(userId, feed.details) : latest.current.saved;
+      const saved = lists ? saveCachedTrips(userId, spaceId, feed.details) : latest.current.saved;
       readOnly.current = false;
       const next = { feed, offline: false, saved, error: '' };
       latest.current = next;
@@ -154,7 +154,7 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
       clearTimeout(timer);
       clearTimeout(retryTimer.current);
     };
-  }, [auth, attempt, userId, useCache, reportFailure]);
+  }, [auth, attempt, userId, spaceId, useCache, reportFailure]);
 
   const refreshOnOpen = useCallback(() => {
     if (latest.current.feed && !authOffline.current && !readOnly.current) setAttempt(n => n + 1);
@@ -174,7 +174,7 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
     const byId = new Map(details.map(data => [data.trip.id, data]));
     const active = trips.filter(trip => trip.end_date >= localDate());
     const saved = previousFeed && active.every(trip => byId.get(trip.id)?.lists)
-      ? saveCachedTrips(userId, active.map(trip => byId.get(trip.id)!)) : latest.current.saved;
+      ? saveCachedTrips(userId, spaceId, active.map(trip => byId.get(trip.id)!)) : latest.current.saved;
     const next = { ...latest.current, feed, saved, error: '' };
     latest.current = next;
     setState(next);
@@ -185,7 +185,7 @@ export function OfflineTripsProvider({ userId, children }: { userId: string; chi
   const offline = Boolean(accountOffline || state.offline);
   return <OfflineTripsContext.Provider value={{ ...state, offline, reload, refreshOnOpen, reportFailure, apply,
     canWrite: () => !authOffline.current && !readOnly.current && !browserOffline() && epoch.current === offlineCacheEpoch(),
-    shellReady: shellReady && Boolean(state.saved && readCachedAccount(userId)),
+    shellReady: shellReady && Boolean(state.saved && readCachedAccount(userId, spaceId)),
   }}>
     {(accountOffline || (inTrips && offline)) && <OfflineStatus savedAt={state.saved?.savedAt} />}
     {children}

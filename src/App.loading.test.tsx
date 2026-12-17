@@ -1,8 +1,9 @@
 import { Children, isValidElement, type ComponentProps, type JSXElementConstructor, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AccountGuard } from './App';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App, { AccountGuard } from './App';
+import * as authSpike from './components/AuthSpike';
 import { TripListPage, TripPage, TripRoute } from './components/Trips';
 import { TripEntryForm, TripForm } from './components/trips/TripForms';
 import { Choices, TripCheck, TripListEditor, TripPacking, TripQuickAdd } from './components/trips/TripLists';
@@ -103,8 +104,14 @@ vi.mock('./lib/supabase', () => ({
         if (['trip_todos', 'trip_packing_items', 'trip_expenses'].includes(table)) return {
           in: (_column: string, ids: string[]) => ({ order: () => ({ limit: () => mocks.listTripRows(table, ids) }) }),
         };
-        if (table === 'profiles') return mocks.loadProfiles();
-        return { eq: () => ({ maybeSingle: mocks.loadMember }) };
+        if (table === 'profiles') return { in: mocks.loadProfiles };
+        if (table === 'spaces') return { eq: () => ({ maybeSingle: async () => ({ data: { name: 'Space A' }, error: null }) }) };
+        if (table === 'space_members') return {
+          eq: (column: string) => column === 'user_id' ? { limit: mocks.loadMember } : {
+            order: async () => ({ data: [{ user_id: 'a' }, { user_id: 'b' }], error: null }),
+          },
+        };
+        throw new Error(`Unexpected table ${table}`);
       },
     }),
   },
@@ -186,6 +193,68 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('Google sign-in diagnostic', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function openSpike(search = '', hash = '', pwa = false) {
+    const location = new URL(`https://notebook.example/auth-spike${search}${hash}`);
+    vi.stubGlobal('window', Object.assign(new EventTarget(), {
+      location,
+      matchMedia: vi.fn().mockReturnValue({ matches: false }),
+      navigator: { standalone: pwa },
+    }));
+    let tree: ReactNode;
+    const component = authSpike.AuthSpike;
+    vi.spyOn(authSpike, 'AuthSpike').mockImplementation(() => {
+      tree = renderWithHooks(component, tripScope);
+      return tree;
+    });
+    return () => ({
+      html: renderToStaticMarkup(<MemoryRouter initialEntries={[{ pathname: location.pathname, search, hash }]}><App /></MemoryRouter>),
+      tree,
+    });
+  }
+
+  it('opens the Google diagnostic when signed out and rereads the session on auth changes', async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: null }, error: null });
+    const view = openSpike();
+    expect(view().html).toContain('Continue with Google');
+    await flush();
+    expect(view().html).toContain('Signed out');
+    expect(view().html).toContain('<dt>Installed PWA</dt><dd>No</dd>');
+
+    const session = { user: { id: 'guest', email: 'guest@example.test' } };
+    mocks.getSession.mockResolvedValue({ data: { session }, error: null });
+    mocks.onAuthStateChange.mock.calls[0][0]('SIGNED_IN', session);
+    await flush();
+
+    expect(mocks.getSession).toHaveBeenCalledTimes(2);
+    expect(view().html).toContain('guest@example.test');
+    button(view().tree, 'Sign out (local)')!.onClick();
+    expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: 'local' });
+  });
+
+  it('shows the Google session email without requiring a space membership', async () => {
+    mocks.getSession.mockResolvedValue({ data: { session: { user: { id: 'guest', email: 'guest@example.test' } } }, error: null });
+    mocks.loadMember.mockResolvedValue({ data: [], error: null });
+    authView('/shopping');
+    await flush();
+    expect(authView('/shopping').html).toContain('This account isn&#x27;t on the list');
+    mocks.loadMember.mockClear();
+
+    const view = openSpike('?code=sample-code', '#access_token=sample-token', true);
+    expect(view().html).toContain('Continue with Google');
+    await flush();
+    const { html } = view();
+    expect(html).toContain('guest@example.test');
+    expect(html).toContain('<dt>Installed PWA</dt><dd>Yes</dd>');
+    expect(html).toContain('https://notebook.example/auth-spike?[redacted]#[redacted]');
+    expect(html).not.toContain('sample-code');
+    expect(html).not.toContain('sample-token');
+    expect(mocks.loadMember).not.toHaveBeenCalled();
+  });
+});
+
 it.each(['resolves', 'rejects', 'stays pending'])('shows login after an invalid refresh token when local sign-out %s', async outcome => {
   mocks.getSession.mockResolvedValue({ data: { session: null }, error: new Error('Invalid Refresh Token: Refresh Token Not Found') });
   if (outcome === 'rejects') mocks.signOut.mockRejectedValue(new Error('Sign-out failed'));
@@ -235,7 +304,7 @@ it.each(['session', 'account'])('keeps the session when loading the %s fails ove
 it.each(['SIGNED_IN', 'TOKEN_REFRESHED'])('keeps the loaded account visible during a same-user %s refresh', async event => {
   const session = { user: { id: 'a' } };
   const profile = { user_id: 'a', display_name: 'Alex', animal: 'bunny', color: '#E9A6AF' };
-  const member = { data: { user_id: 'a' }, error: null };
+  const member = { data: [{ space_id: 'space-a' }], error: null };
   mocks.getSession.mockResolvedValue({ data: { session }, error: null });
   mocks.loadMember.mockResolvedValue(member);
   mocks.loadProfiles.mockResolvedValue({ data: [profile], error: null });
@@ -415,11 +484,11 @@ it.each([
 
 const alex: Profile = { user_id: 'a', display_name: 'Alex', animal: 'bunny', color: '#E9A6AF', created_at: '2026-12-15T08:30:00Z' };
 const bob: Profile = { ...alex, user_id: 'b', display_name: 'Bob' };
-const trip: Trip = { id: 'mountain', name: 'Mountain trip', start_date: '2026-12-19', end_date: '2026-12-20', budget_usd: 100,
-  created_by: 'a', created_at: '2026-12-15T08:30:00Z' };
-const stay: TripEntry = { id: 'cabin', trip_id: trip.id, title: 'Cabin', day_number: 1, end_day_number: 2,
+const trip = { space_id: 'space-a', id: 'mountain', name: 'Mountain trip', start_date: '2026-12-19', end_date: '2026-12-20', budget_usd: 100,
+  created_by: 'a', created_at: '2026-12-15T08:30:00Z' } satisfies Trip & { space_id: string };
+const stay = { space_id: 'space-a', id: 'cabin', trip_id: trip.id, title: 'Cabin', day_number: 1, end_day_number: 2,
   is_stay: true, time: null, address: '42 Mountain Road', notes: 'Key under mat', link: null, cost_usd: 80,
-  created_by: 'b', created_at: trip.created_at, updated_at: trip.created_at };
+  created_by: 'b', created_at: trip.created_at, updated_at: trip.created_at } satisfies TripEntry & { space_id: string };
 const destination = `/trips/${trip.id}`;
 
 function offlineStorage() {
@@ -436,12 +505,12 @@ function offlineStorage() {
   return storage;
 }
 function seedOffline() {
-  saveCachedAccount('a', { member: true, profile: alex, partner: bob });
-  saveCachedTrips('a', [{ trip, entries: [stay] }]);
+  saveCachedAccount('a', { member: true, spaceId: 'space-a', spaceName: 'Space A', profile: alex, partner: bob });
+  saveCachedTrips('a', 'space-a', [{ trip, entries: [stay] }]);
 }
 function signedIn() {
   mocks.getSession.mockResolvedValue({ data: { session: { user: { id: 'a' } } }, error: null });
-  mocks.loadMember.mockResolvedValue({ data: { user_id: 'a' }, error: null });
+  mocks.loadMember.mockResolvedValue({ data: [{ space_id: 'space-a' }], error: null });
   mocks.loadProfiles.mockResolvedValue({ data: [alex, bob], error: null });
 }
 
@@ -459,8 +528,8 @@ it('shows Offline on a cold launch without a cache or network', () => {
 it('opens a cached trip and its stay from a cold offline launch', () => {
   const storage = offlineStorage();
   seedOffline();
-  storage.setItem('couple-lab:offline:trips:a', JSON.stringify({
-    version: 1, userId: 'a', savedAt: Date.now(),
+  storage.setItem('couple-lab:offline:trips:a:space-a', JSON.stringify({
+    version: 2, userId: 'a', spaceId: 'space-a', savedAt: Date.now(),
     data: [{ trip, entries: [stay], lists: { ...emptyTripLists, packing: [{
       id: 'boots', trip_id: trip.id, created_by: 'a', created_at: trip.created_at,
       name: 'Boots', checks: [{ member_id: 'a', checked: true }],
@@ -493,7 +562,7 @@ it('uses the stored identity after retryable expired-token refresh failure, even
   expect(authView(destination).html).toContain('Cabin');
   expect(mocks.signOut).not.toHaveBeenCalled();
   expect(readCachedAccount('a')?.profile).toEqual(alex);
-  expect(readCachedTrips('a')?.data[0].entries).toEqual([stay]);
+  expect(readCachedTrips('a', 'space-a')?.data[0].entries).toEqual([stay]);
 });
 
 it('preserves the session if an anonymous PostgREST response follows a transient token refresh failure', async () => {
@@ -529,32 +598,50 @@ it('treats malformed account and trip storage as a cache miss', () => {
   seedOffline();
   mocks.storedSessionUserId.mockReturnValue('a');
   vi.stubGlobal('navigator', { onLine: false });
-  storage.setItem('couple-lab:offline:trips:a', '{');
+  storage.setItem('couple-lab:offline:trips:a:space-a', '{');
   authView(destination);
   expect(authView(destination).html).not.toMatch(/Cabin|Offline · saved/);
-  storage.setItem('couple-lab:offline:account:a', JSON.stringify({ version: 1, userId: 'a', savedAt: Date.now(), data: { member: true, profile: bob, partner: null } }));
+  storage.setItem('couple-lab:offline:account:a:space-a', JSON.stringify({ version: 2, userId: 'a', spaceId: 'space-a', savedAt: Date.now(), data: { member: true, spaceId: 'space-a', spaceName: 'Space A', profile: bob, partner: null } }));
   expect(readCachedAccount('a')).toBeNull();
-  expect(readCachedTrips('a')).toBeNull();
+  expect(readCachedTrips('a', 'space-a')).toBeNull();
 });
 
 it('denies another identity and purges a cached member when the server reports nonmembership', async () => {
   offlineStorage();
   seedOffline();
   signedIn();
-  mocks.loadMember.mockResolvedValueOnce({ data: null, error: null });
+  mocks.loadMember.mockResolvedValueOnce({ data: [], error: null });
   expect(readCachedAccount('b')).toBeNull();
-  expect(readCachedTrips('b')).toBeNull();
+  expect(readCachedTrips('b', 'space-a')).toBeNull();
   authView(destination);
   await flush();
   expect(authView(destination).html).toContain('Ask the notebook owner');
   expect(readCachedAccount('a')).toBeNull();
-  expect(readCachedTrips('a')).toBeNull();
+  expect(readCachedTrips('a', 'space-a')).toBeNull();
+});
+
+it('purges a loaded account and trips when a refresh finds more than one space', async () => {
+  offlineStorage();
+  seedOffline();
+  signedIn();
+  authView(destination);
+  await flush();
+  expect(authView(destination).state).toMatchObject({ member: true, spaceId: 'space-a' });
+
+  mocks.loadMember.mockResolvedValueOnce({ data: [{ space_id: 'space-a' }, { space_id: 'space-b' }], error: null });
+  authView(destination).retry();
+  authView(destination);
+  await flush();
+
+  expect(authView(destination).html).toContain('This account belongs to more than one space.');
+  expect(readCachedAccount('a')).toBeNull();
+  expect(readCachedTrips('a', 'space-a')).toBeNull();
 });
 
 it('clears every user’s data on explicit offline logout and preserves unrelated local storage', async () => {
   const storage = offlineStorage();
   seedOffline();
-  saveCachedAccount('b', { member: true, profile: bob, partner: alex });
+  saveCachedAccount('b', { member: true, spaceId: 'space-a', spaceName: 'Space A', profile: bob, partner: alex });
   storage.setItem('shopping-preference', 'all');
   vi.stubGlobal('navigator', { onLine: false });
   mocks.signOut.mockResolvedValueOnce({ error: { name: 'AuthRetryableFetchError', status: 0 } });
@@ -562,7 +649,7 @@ it('clears every user’s data on explicit offline logout and preserves unrelate
   expect(mocks.signOut).toHaveBeenCalledExactlyOnceWith({ scope: 'local' });
   expect(readCachedAccount('a')).toBeNull();
   expect(readCachedAccount('b')).toBeNull();
-  expect(readCachedTrips('a')).toBeNull();
+  expect(readCachedTrips('a', 'space-a')).toBeNull();
   expect(storage.getItem('shopping-preference')).toBe('all');
 });
 
@@ -575,7 +662,7 @@ it('purges cached data immediately after a server-rejected credential', async ()
   await flush();
   expect(authView(destination).html).toContain('Log in');
   expect(readCachedAccount('a')).toBeNull();
-  expect(readCachedTrips('a')).toBeNull();
+  expect(readCachedTrips('a', 'space-a')).toBeNull();
 });
 
 function tripsView(pathname = '/', content?: ReactNode) {
@@ -584,12 +671,12 @@ function tripsView(pathname = '/', content?: ReactNode) {
     <Route path="/trips/:id" element={<TripRoute userId="a" />} />
   </Routes>;
   const state = signedInAuth;
-  function Probe() { return renderWithHooks(() => OfflineTripsProvider({ userId: 'a', children }), tripScope); }
+  function Probe() { return renderWithHooks(() => OfflineTripsProvider({ userId: 'a', spaceId: 'space-a', children }), tripScope); }
   return renderToStaticMarkup(<MemoryRouter initialEntries={[pathname]}><AuthContext.Provider value={{ state, retry: vi.fn(), setProfile: vi.fn() }}>
     <Probe />
   </AuthContext.Provider></MemoryRouter>);
 }
-const signedInAuth = { ...initialAuth, loading: false, member: true, userId: 'a', profile: alex, partner: bob };
+const signedInAuth = { ...initialAuth, loading: false, member: true, userId: 'a', spaceId: 'space-a', spaceName: 'Space A', profile: alex, partner: bob };
 
 it.each(['/shopping/partner', '/shopping/together', '/shopping/settings'])('highlights Shopping on %s while loading and after data arrives', async pathname => {
   mocks.loadNotebook.mockResolvedValue(emptyNotebook);
@@ -676,7 +763,7 @@ it('prefetches all unfinished trips with their lists from home, then replaces a 
   expect(mocks.listTripRows.mock.calls).toEqual([
     ['trip_todos', ['river', trip.id]], ['trip_packing_items', ['river', trip.id]], ['trip_expenses', ['river', trip.id]],
   ]);
-  expect(readCachedTrips('a')?.data).toEqual([
+  expect(readCachedTrips('a', 'space-a')?.data).toEqual([
     { trip: river, entries: [], lists: emptyTripLists }, { trip: fresh, entries: [stay], lists },
   ]);
   vi.stubGlobal('navigator', { onLine: false });
@@ -689,7 +776,7 @@ it('prefetches all unfinished trips with their lists from home, then replaces a 
 it.each(['PGRST205', '42703'])('keeps the Plan and cache available with missing list schema (%s)', async code => {
   offlineStorage();
   seedOffline();
-  const cached = readCachedTrips('a');
+  const cached = readCachedTrips('a', 'space-a');
   mocks.listTrips.mockResolvedValue({ data: [trip], error: null });
   mocks.listEntries.mockResolvedValue({ data: [stay], error: null });
   mocks.listTripRows.mockResolvedValueOnce({ data: null, error: { code, message: 'Missing schema' }, status: 400 });
@@ -698,7 +785,7 @@ it.each(['PGRST205', '42703'])('keeps the Plan and cache available with missing 
   const html = tripsView(destination);
   expect(html).toContain('Cabin');
   expect(html).toContain('Apply the trip lists migrations through 0005_packing_bringers and try again.');
-  expect(readCachedTrips('a')).toEqual(cached);
+  expect(readCachedTrips('a', 'space-a')).toEqual(cached);
   expect(mocks.signOut).not.toHaveBeenCalled();
 });
 
@@ -796,7 +883,7 @@ it('keeps a partner tick from an in-flight refresh alongside local ticks and add
     { member_id: 'a', checked: true }, { member_id: 'b', checked: true },
   ]);
   expect(packing?.map(item => item.id)).toEqual(['boots', 'gloves']);
-  expect(readCachedTrips('a')?.data[0].lists?.packing).toEqual(packing);
+  expect(readCachedTrips('a', 'space-a')?.data[0].lists?.packing).toEqual(packing);
   expect(mocks.listTrips).toHaveBeenCalledTimes(2);
 });
 
@@ -934,7 +1021,7 @@ it.each([
 ])('reverts a failed tick and keeps the user and cache when writes lose the connection ($status)', async error => {
   offlineStorage();
   seedOffline();
-  const cached = readCachedTrips('a');
+  const cached = readCachedTrips('a', 'space-a');
   const notify = vi.fn();
   let fail!: (error: Error) => void;
   const save = vi.fn(() => new Promise<void>((_resolve, reject) => { fail = reject; }));
@@ -958,7 +1045,7 @@ it.each([
   expect(input().disabled).toBe(true);
   expect(notify).toHaveBeenLastCalledWith('Boots · Bob: check not saved. No connection.');
   expect(mocks.signOut).not.toHaveBeenCalled();
-  expect(readCachedTrips('a')).toEqual(cached);
+  expect(readCachedTrips('a', 'space-a')).toEqual(cached);
 });
 
 it('reverts a packing toggle and reports the failure if the other phone removed the box', async () => {
@@ -988,7 +1075,7 @@ it('reverts a packing toggle and reports the failure if the other phone removed 
 
 it('requires both a verified data readback and an activated controlling worker for Offline ready', async () => {
   const storage = offlineStorage();
-  saveCachedAccount('a', { member: true, profile: alex, partner: bob });
+  saveCachedAccount('a', { member: true, spaceId: 'space-a', spaceName: 'Space A', profile: alex, partner: bob });
   const controller = Object.assign(new EventTarget(), { state: 'activated' });
   const worker = Object.assign(new EventTarget(), { controller: null as typeof controller | null, ready: Promise.resolve({ active: controller }) });
   vi.stubGlobal('navigator', { onLine: true, serviceWorker: worker });
@@ -1001,13 +1088,13 @@ it('requires both a verified data readback and an activated controlling worker f
   worker.controller = controller;
   worker.dispatchEvent(new Event('controllerchange'));
   expect(tripsView(destination)).toContain('Not saved for offline');
-  expect(readCachedTrips('a')).toBeNull();
+  expect(readCachedTrips('a', 'space-a')).toBeNull();
   for (const effect of tripScope.effects) effect?.cleanup?.();
   tripScope = { slots: [], effects: [] };
   worker.controller = null;
   tripsView(destination);
   await flush();
-  expect(readCachedTrips('a')?.data[0].trip).toEqual(trip);
+  expect(readCachedTrips('a', 'space-a')?.data[0].trip).toEqual(trip);
   expect(tripsView(destination)).toContain('Not saved for offline');
   worker.controller = controller;
   worker.dispatchEvent(new Event('controllerchange'));
@@ -1020,7 +1107,7 @@ it('blocks an already-open trip form even if its old submit handler runs after d
   const rendered: { editor?: ReactNode } = {};
   const onSaved = vi.fn();
   function Editor() {
-    rendered.editor = renderWithHooks(() => TripForm({ userId: 'a', trip, onClose: vi.fn(), onSaved }));
+    rendered.editor = renderWithHooks(() => TripForm({ userId: 'a', spaceId: 'space-a', trip, onClose: vi.fn(), onSaved }));
     return rendered.editor;
   }
   renderToStaticMarkup(<Editor />);
@@ -1058,7 +1145,7 @@ it('shows the connection failure inside the trip editor, keeps the draft, and le
   const onSaved = vi.fn();
   const form: { tree?: ReactNode } = {};
   function Editor() {
-    form.tree = renderWithHooks(() => TripForm({ trip, userId: 'a', onClose: vi.fn(), onSaved }));
+    form.tree = renderWithHooks(() => TripForm({ trip, userId: 'a', spaceId: 'space-a', onClose: vi.fn(), onSaved }));
     return form.tree;
   }
   const view = () => tripsView('/', <Editor />);
@@ -1111,7 +1198,7 @@ it('keeps membership and offline data when getSession succeeds after an anonymou
   expect(authView(destination).html).toContain('Cabin');
   expect(mocks.signOut).not.toHaveBeenCalled();
   expect(readCachedAccount('a')?.profile).toEqual(alex);
-  expect(readCachedTrips('a')?.data[0].trip).toEqual(trip);
+  expect(readCachedTrips('a', 'space-a')?.data[0].trip).toEqual(trip);
   expect(mocks.getSession).toHaveBeenCalledTimes(2);
   await vi.advanceTimersByTimeAsync(15_000);
   expect(authView(destination).state.offline).toBeFalsy();
@@ -1155,13 +1242,13 @@ it.each(['slow', 'failed'])('keeps ended trips in the loaded list when a refresh
   let reload!: () => void;
   function List() {
     reload = useOfflineTrips().reload;
-    return <TripListPage userId="a" />;
+    return <TripListPage userId="a" spaceId="space-a" />;
   }
   const view = () => tripsView('/trips', <List />);
   view();
   await flush();
   expect(view()).toContain(ended.name);
-  expect(readCachedTrips('a')?.data.map(row => row.trip.id)).toEqual([trip.id]);
+  expect(readCachedTrips('a', 'space-a')?.data.map(row => row.trip.id)).toEqual([trip.id]);
   reload();
   view();
   await vi.advanceTimersByTimeAsync(offlineFallbackDelay);

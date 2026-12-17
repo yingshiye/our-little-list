@@ -1,8 +1,9 @@
--- Run the entire script as postgres after 0004_trip_lists.sql. Expected result: PASS.
+-- Run the entire script as postgres after 0006_spaces.sql. Expected result: PASS.
 -- All fixtures are transactional. The checks switch roles to exercise actual RLS.
 begin;
 do $check$
 declare
+  fixture_space uuid := gen_random_uuid();
   member_a uuid := gen_random_uuid();
   member_b uuid := gen_random_uuid();
   outsider uuid := gen_random_uuid();
@@ -16,7 +17,8 @@ declare
   affected bigint;
 begin
   insert into auth.users(id) values (member_a), (member_b), (outsider);
-  insert into public.members(user_id) values (member_a), (member_b);
+  insert into public.spaces(id, name, created_by) values (fixture_space, 'Trip fixture space', member_a);
+  insert into public.space_members(space_id, user_id) values (fixture_space, member_a), (fixture_space, member_b);
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', member_a::text, true);
@@ -131,12 +133,12 @@ begin
   begin
     insert into public.trip_todos(trip_id, name, created_by) values (trip_a, 'Outsider', member_a);
     raise exception 'Nonmember can insert a to-do';
-  exception when insufficient_privilege then null;
+  exception when foreign_key_violation then null;
   end;
   begin
     insert into public.trip_expenses(trip_id, name, amount_usd, created_by) values (trip_a, 'Outsider', 0, member_a);
     raise exception 'Nonmember can insert an expense';
-  exception when insufficient_privilege then null;
+  exception when foreign_key_violation then null;
   end;
   begin
     perform public.create_trip_packing_item(trip_a, 'Outsider', array[member_a]);

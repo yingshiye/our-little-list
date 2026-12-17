@@ -1,4 +1,4 @@
--- Run the complete script in Supabase SQL Editor as postgres, after 0001_init.sql.
+-- Run the complete script in Supabase SQL Editor as postgres, after 0006_spaces.sql.
 -- The final SELECT returns exactly eight rows. No NOTICE/WARNING output is needed.
 -- This SECURITY INVOKER runner changes role to authenticated for the real RLS checks.
 -- All fixture writes and the denial helper are inside a deliberately rolled-back
@@ -24,8 +24,12 @@ declare
 begin
   begin
 insert into auth.users(id) values ('10000000-0000-0000-0000-000000000001'), ('10000000-0000-0000-0000-000000000002'), ('10000000-0000-0000-0000-000000000003');
-insert into public.members(user_id) values ('10000000-0000-0000-0000-000000000001'), ('10000000-0000-0000-0000-000000000002');
-insert into public.lists(id,name,fx_cny_per_usd,created_by) values ('20000000-0000-0000-0000-000000000001','RLS fixture',7,'10000000-0000-0000-0000-000000000001');
+insert into public.spaces(id, name) values ('20000000-0000-0000-0000-000000000002', 'RLS space');
+insert into public.space_members(space_id, user_id) values
+ ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000001'),
+ ('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002');
+insert into public.lists(id,name,fx_cny_per_usd,created_by,space_id) values
+ ('20000000-0000-0000-0000-000000000001','RLS fixture',7,'10000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000002');
 insert into public.items(id,list_id,owner_id,name) values ('30000000-0000-0000-0000-000000000001','20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000001','Existing A item');
 insert into public.budgets(list_id,user_id,amount_usd) values ('20000000-0000-0000-0000-000000000001','10000000-0000-0000-0000-000000000002',100);
 execute $helper$
@@ -42,7 +46,7 @@ set local role authenticated;
 perform set_config('request.jwt.claims', '{"sub":"10000000-0000-0000-0000-000000000003","role":"authenticated"}', true);
 ok := false;
     begin
-select not public.is_member() and not exists(select 1 from public.lists) and not exists(select 1 from public.items) into ok;
+select not public.is_space_member('20000000-0000-0000-0000-000000000002') and not exists(select 1 from public.lists) and not exists(select 1 from public.items) into ok;
  results[1] := case when ok then 'PASS' else 'FAIL: assertion failed' end;
     exception when others then
       results[1] := 'FAIL: ' || SQLSTATE || ': ' || SQLERRM;

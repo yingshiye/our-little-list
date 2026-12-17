@@ -1,4 +1,4 @@
--- Run after 0004_trip_lists.sql. Expect four rows with RLS true, preserve_identity enabled, and anon_access false.
+-- Run after 0006_spaces.sql. Expect four rows with RLS true, preserve_identity enabled, and anon_access false.
 -- Table              | Policies                                                   | Table grants       | Updatable columns
 -- trip_expenses      | member_delete, member_insert, member_read, member_update    | SELECT INSERT DELETE | amount_usd name
 -- trip_packing_checks| member_read, member_update                                  | SELECT               | checked
@@ -6,6 +6,8 @@
 -- trip_todos         | member_delete, member_insert, member_read, member_update    | SELECT INSERT DELETE | assignee_id done name
 select c.relname as table_name,
   c.relrowsecurity as rls_enabled,
+  exists (select 1 from pg_attribute a
+    where a.attrelid = c.oid and a.attname = 'space_id' and a.attnotnull) as space_required,
   exists (select 1 from pg_trigger t where t.tgrelid = c.oid and t.tgname = 'preserve_identity' and t.tgenabled = 'O') as identity_trigger,
   array(select p.polname from pg_policy p where p.polrelid = c.oid order by p.polname) as policies,
   array(select privilege.name from unnest(array['SELECT', 'INSERT', 'DELETE', 'UPDATE']) privilege(name)

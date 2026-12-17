@@ -57,9 +57,9 @@ export async function countTripItems(id: string) {
   return entries + lists;
 }
 
-export async function createTrip(userId: string, input: TripInput): Promise<Trip> {
+export async function createTrip(userId: string, spaceId: string, input: TripInput): Promise<Trip> {
   requireOnline();
-  const { data, error, status } = await client().from('trips').insert({ ...input, created_by: userId }).select().single();
+  const { data, error, status } = await client().from('trips').insert({ ...input, created_by: userId, space_id: spaceId }).select().single();
   if (error) throw await postgrestError(error, status);
   return data as Trip;
 }

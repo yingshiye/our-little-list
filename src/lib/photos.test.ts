@@ -16,7 +16,7 @@ vi.mock('./account', () => ({
   }),
 }));
 vi.mock('./images', () => ({ processImage: mocks.processImage }));
-import { deletePhoto, deletePhotoFiles, findPhotoPaths, replacePhoto, signedUrls, uploadPhoto } from './photos';
+import { clearSignedPhotoUrls, deletePhoto, deletePhotoFiles, findPhotoPaths, replacePhoto, signedUrls, uploadPhoto } from './photos';
 
 function query(result: object) {
   const builder = {
@@ -423,6 +423,25 @@ describe('signedUrls', () => {
     await first;
     await expect(signedUrls([path])).resolves.toEqual(new Map([[path, 'fresh']]));
     expect(mocks.sign).toHaveBeenCalledTimes(2);
+  });
+
+  it('discards cached and in-flight signing results when the account scope is cleared', async () => {
+    const cached = 'old-space/cached-thumb.jpg';
+    const pending = 'old-space/pending-thumb.jpg';
+    let finish!: (result: unknown) => void;
+    mocks.sign.mockResolvedValueOnce({ data: [{ path: cached, signedUrl: 'old-cached' }], error: null })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValue({ data: [], error: null });
+
+    await signedUrls([cached]);
+    const oldRequest = signedUrls([pending]);
+    await Promise.resolve();
+    clearSignedPhotoUrls();
+    finish({ data: [{ path: pending, signedUrl: 'old-pending' }], error: null });
+    await oldRequest;
+
+    await expect(signedUrls([cached, pending])).resolves.toEqual(new Map());
+    expect(mocks.sign).toHaveBeenLastCalledWith([cached, pending], 3600);
   });
 
   it('omits a missing object and still returns successful URLs from the batch', async () => {

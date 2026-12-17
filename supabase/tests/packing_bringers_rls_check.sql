@@ -1,6 +1,6 @@
--- Run after 0005_packing_bringers.sql. Expect RLS true, table grants {SELECT},
+-- Run after 0006_spaces.sql. Expect RLS true, table grants {SELECT},
 -- updatable columns {checked}, and column_insert and anon_access both false.
--- The member_update policy should require bringing and membership.
+-- The member_update policy should require bringing and membership in the row's space.
 select c.relrowsecurity as rls_enabled,
   (select pg_get_expr(p.polqual, p.polrelid) from pg_policy p
     where p.polrelid = c.oid and p.polname = 'member_update') as update_filter,

@@ -479,7 +479,7 @@ it('renders separate store titles and variants, a price-check timestamp, and onl
 });
 it('missing partner budget renders No budget yet', () => expect(renderToString(<BudgetPanel items={[]} options={[]} list={list} />)).toContain('Set your budget'));
 it('only creator has activity deletion and forwarding is conditional', () => {
-  const html = (userId: string, showForwarding: boolean) => renderToString(<ActivityForm userId={userId} list={list} activities={[list]} showForwarding={showForwarding} onSaved={async () => {}} />).replace(/<!--.*?-->/g, '');
+  const html = (userId: string, showForwarding: boolean) => renderToString(<ActivityForm spaceId="space-a" userId={userId} list={list} activities={[list]} showForwarding={showForwarding} onSaved={async () => {}} />).replace(/<!--.*?-->/g, '');
   expect(html('a', false)).toContain('Delete activity'); expect(html('b', false)).not.toContain('Delete activity'); expect(html('a', false)).not.toContain('Shipping from China'); expect(html('a', true)).toContain('Shipping from China');
 });
 it('paid forwarding and ordered items are visible in summary', () => { const budget = { amount_usd: 600, forwarding_amount: 432, forwarding_currency: 'CNY', forwarding_paid: true } as Budget; const html = renderToString(<BudgetPanel items={[item]} options={[option]} budget={budget} list={list} />); expect(html).toContain('$260.00'); expect(html).toContain('Paid'); expect(html).toContain('$340.00'); });
@@ -502,13 +502,13 @@ it('does not show a progress bar when the budget is absent or zero', () => {
 });
 
 it('uses the first-activity title only when no activities exist', () => {
-  const form = (activities: List[]) => renderToString(<ActivityForm activities={activities} userId="a" onSaved={async () => {}} />);
+  const form = (activities: List[]) => renderToString(<ActivityForm spaceId="space-a" activities={activities} userId="a" onSaved={async () => {}} />);
   expect(form([])).toContain('<h1>Start your first activity</h1>');
   expect(form([list])).toContain('<h1>New activity</h1>');
 });
 
 it('defaults a new activity to the latest exchange rate', () => {
-  const html = renderToString(<ActivityForm activities={[list]} defaultFx={7.25} userId="a" onSaved={async () => {}} />);
+  const html = renderToString(<ActivityForm spaceId="space-a" activities={[list]} defaultFx={7.25} userId="a" onSaved={async () => {}} />);
   expect(html.match(/<input[^>]+name="fx"[^>]*>/)?.[0]).toContain('value="7.25"');
 });
 

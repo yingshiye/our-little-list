@@ -65,7 +65,7 @@ export function ConfirmDelete({ label, buttonLabel, busy, disabled, onDelete }: 
     </div>
   </div> : <button type="button" className="danger" aria-label={buttonLabel?.startsWith('Remove') ? `Remove ${label}` : `Delete ${label}`} disabled={busy || disabled} onClick={() => setConfirm(true)}>{buttonLabel ?? `Delete ${label}`}</button>;
 }
-export function ActivityForm({ list, activities, budget, userId, defaultFx, showForwarding = false, onSaved, onDeleted }: { list?: List; activities: readonly List[]; budget?: Budget; userId: string; defaultFx?: number; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
+export function ActivityForm({ list, activities, budget, userId, spaceId, defaultFx, showForwarding = false, onSaved, onDeleted }: { list?: List; activities: readonly List[]; budget?: Budget; userId: string; spaceId: string; defaultFx?: number; showForwarding?: boolean; onSaved: (id: string) => Promise<void>; onDeleted?: () => Promise<void> }) {
   const w = useWrite();
   const notice = useFeedback();
   function submit(e: FormEvent<HTMLFormElement>) {
@@ -78,7 +78,7 @@ export function ActivityForm({ list, activities, budget, userId, defaultFx, show
       if (activities.some(activity => activity.id !== list?.id && activity.name.trim().toLowerCase() === normalized)) {
         throw new Error(`You already have an activity called "${input.name}". Pick a different name.`);
       }
-      if (!list) { const created = await createList(userId, input, num(f, 'budget')); await onSaved(created.id); }
+      if (!list) { const created = await createList(userId, spaceId, input, num(f, 'budget')); await onSaved(created.id); }
       else {
         await saveList(list.id, input);
         try { await saveBudget(list.id, userId, { amount_usd: num(f, 'budget'), forwarding_amount: showForwarding ? nullableNum(f, 'forwarding') : budget?.forwarding_amount ?? null, forwarding_currency: showForwarding ? str(f, 'forwardingCurrency') as Currency : budget?.forwarding_currency ?? null, forwarding_paid: showForwarding ? f.has('paid') : budget?.forwarding_paid ?? false }); }

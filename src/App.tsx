@@ -3,7 +3,7 @@ import { LayoutGroup, MotionConfig, motion } from 'motion/react';
 import { Link, NavLink, Route, Routes, Navigate, Outlet, matchPath, useLocation, useMatch, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { OfflineStatus, OfflineTripsProvider } from './context/OfflineTripsContext';
-import { signIn, signOut, saveProfile, validateProfile } from './lib/account';
+import { authSpikePath, signIn, signOut, saveProfile, validateProfile } from './lib/account';
 import { browserOffline } from './lib/offline-network';
 import { Notebook, NotebookSkeleton } from './components/Notebook';
 import { Avatar, animals, colors, defaultColors } from './components/Avatar';
@@ -15,6 +15,7 @@ import { RouteScroll } from './components/RouteScroll';
 import { HomeBrand, SectionSidebar } from './components/SectionSidebar';
 import { TripListPage, TripRoute } from './components/Trips';
 import { HomeSpaces } from './components/Home';
+import { AuthSpike } from './components/AuthSpike';
 const message = (e: unknown) => e instanceof Error ? e.message : 'Something went wrong. Try again.';
 function Logout() {
   const [error, setError] = useState('');
@@ -149,14 +150,14 @@ export function AccountGuard() {
   if (state.offline && !state.member) return <OfflineStatus />;
   if (!state.userId) return <Login />;
   if (!state.member) return <main className="paper narrow"><h1>This account isn't on the list</h1><p>Ask the notebook owner to add your account.</p><Logout /></main>;
-  return <OfflineTripsProvider key={state.userId} userId={state.userId}>
+  return <OfflineTripsProvider key={`${state.userId}:${state.spaceId}`} userId={state.userId} spaceId={state.spaceId!}>
     {state.profile ? <Routes>
       <Route path="/" element={<ChoicePage />} />
       <Route path="/profile" element={<><RouteScroll /><ProfileSetup /></>} />
       <Route path="/shopping/*" element={<Shopping />} />
       {legacyShopping.map(path => <Route key={path} path={path} element={<LegacyShoppingRedirect />} />)}
       <Route path="/trips" element={<TripsLayout />}>
-        <Route index element={<TripListPage userId={state.userId} />} />
+        <Route index element={<TripListPage userId={state.userId} spaceId={state.spaceId!} />} />
         <Route path=":id" element={<TripRoute userId={state.userId} />} />
       </Route>
       <Route path="*" element={<><SectionSidebar /><main className="paper narrow"><RouteScroll />
@@ -165,4 +166,9 @@ export function AccountGuard() {
     </Routes> : !state.offline && <ProfileSetup />}
   </OfflineTripsProvider>;
 }
-export default function App() { return <MotionConfig reducedMotion="user"><AuthProvider><AccountGuard /></AuthProvider></MotionConfig>; }
+export default function App() {
+  const onAuthSpike = useMatch(authSpikePath);
+  return <MotionConfig reducedMotion="user">
+    {onAuthSpike ? <AuthSpike /> : <AuthProvider><AccountGuard /></AuthProvider>}
+  </MotionConfig>;
+}

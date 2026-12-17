@@ -4,7 +4,7 @@ import type { EntryInput, TripInput } from './trips';
 
 const { table, query } = vi.hoisted(() => ({
   table: vi.fn(),
-  query: { update: vi.fn(), select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn() },
+  query: { insert: vi.fn(), single: vi.fn(), update: vi.fn(), select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn() },
 }));
 vi.mock('./account', () => ({ client: () => ({ from: table }) }));
 
@@ -17,8 +17,20 @@ beforeEach(() => {
   vi.resetAllMocks();
   table.mockReturnValue(query);
   query.update.mockReturnValue(query);
+  query.insert.mockReturnValue(query);
   query.select.mockReturnValue(query);
   query.eq.mockReturnValue(query);
+});
+
+it('creates a trip in the explicit space', async () => {
+  const input: TripInput = { name: 'Portland', start_date: '2026-12-01', end_date: '2026-12-08', budget_usd: null };
+  const payload = { ...input, space_id: 'space-a', created_by: 'member' };
+  const saved = { ...payload, id: 'trip' };
+  query.single.mockResolvedValue({ data: saved, error: null });
+
+  await expect(createTrip('member', 'space-a', input)).resolves.toEqual(saved);
+  expect(table).toHaveBeenCalledExactlyOnceWith('trips');
+  expect(query.insert).toHaveBeenCalledExactlyOnceWith(payload);
 });
 
 describe('Shared edits', () => {
@@ -53,7 +65,7 @@ it('rejects every trip mutation before creating a Supabase request while offline
   const trip: TripInput = { name: 'Portland', start_date: '2026-12-01', end_date: '2026-12-08', budget_usd: null };
   try {
     const results = await Promise.allSettled([
-      createTrip('member', trip), editTrip('trip', trip, trip), deleteTrip('trip'),
+      createTrip('member', 'space-a', trip), editTrip('trip', trip, trip), deleteTrip('trip'),
       createTripEntry('trip', 'member', original), editTripEntry('trip', 'entry', original, original), deleteTripEntry('trip', 'entry'),
     ]);
     expect(results.map(result => result.status)).toEqual(Array(6).fill('rejected'));
